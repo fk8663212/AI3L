@@ -104,6 +104,11 @@ export type GateEvidence = {
   sentenceCount: number;
   aiOutputReady: boolean;
   annotatedImageReady: boolean;
+  /** Group condition; absent for tasks without a two-group design. */
+  selfIntegration?: boolean;
+  resourceLogRequired?: boolean;
+  resourceLogReady?: boolean;
+  languageSupport?: boolean;
 };
 
 export type StageGateResult = {
@@ -117,7 +122,9 @@ export type StageGateResult = {
     | "AI_OUTPUT_REQUIRED"
     | "REVIEW_REQUIRED"
     | "SENTENCES_REQUIRED"
-    | "OUTLINE_REQUIRED";
+    | "OUTLINE_REQUIRED"
+    | "INTEGRATED_MAP_REQUIRED"
+    | "RESOURCES_REQUIRED";
   message: string;
 };
 
@@ -179,29 +186,42 @@ export function evaluateStageGate(
             code: "REVIEW_REQUIRED",
             message: "請接受、修改或拒絕每一項 AI 詞彙建議。",
           };
-    case "ai_concept_map":
+    case "ai_concept_map": {
+      // Without AI the student looks things up first; with AI, to check it.
+      const resourcesMissing = evidence.resourceLogRequired && !evidence.resourceLogReady;
+      const resourcesRequired: StageGateResult = {
+        ok: false, code: "RESOURCES_REQUIRED", message: "請先記下你查閱的資料。",
+      };
+      if (evidence.selfIntegration) {
+        if (resourcesMissing) return resourcesRequired;
+        if (evidence.imageCount < 1) {
+          return { ok: false, code: "INTEGRATED_MAP_REQUIRED", message: "請先上傳查閱資料後整合的概念圖。" };
+        }
+      }
       if (!evidence.aiOutputReady) {
         return {
           ok: false,
           code: "AI_OUTPUT_REQUIRED",
-          message: "請先產生 AI 概念圖建議。",
+          message: evidence.selfIntegration ? "請先把整合圖轉成數位版。" : "請先產生 AI 概念圖建議。",
         };
       }
-      if (evidence.pendingConceptDecisions === 0 && evidence.speakingOutlineRequired && !evidence.speakingOutlineReady) {
-        return { ok: false, code: "OUTLINE_REQUIRED", message: "請依任務模板建立 Macro／Micro 講述架構。" };
+      if (evidence.pendingConceptDecisions !== 0) {
+        return {
+          ok: false,
+          code: "REVIEW_REQUIRED",
+          message: evidence.selfIntegration ? "請核對並確認數位版概念圖。" : "請審核所有 AI 概念與關係建議。",
+        };
       }
-      return evidence.pendingConceptDecisions === 0
-        ? ok()
-        : {
-            ok: false,
-            code: "REVIEW_REQUIRED",
-            message: "請審核所有 AI 概念與關係建議。",
-          };
+      if (resourcesMissing) return resourcesRequired;
+      return evidence.speakingOutlineRequired && !evidence.speakingOutlineReady
+        ? { ok: false, code: "OUTLINE_REQUIRED", message: "請依任務模板建立 Macro／Micro 講述架構。" }
+        : ok();
+    }
     case "sentence_scaffold":
       if (evidence.speakingOutlineRequired && !evidence.speakingOutlineReady) {
         return { ok: false, code: "OUTLINE_REQUIRED", message: "請先依任務模板建立目前概念圖的講述架構。" };
       }
-      if (!evidence.aiOutputReady) {
+      if (evidence.languageSupport !== false && !evidence.aiOutputReady) {
         return {
           ok: false,
           code: "AI_OUTPUT_REQUIRED",
@@ -220,15 +240,20 @@ export function evaluateStageGate(
         : {
             ok: false,
             code: "AUDIO_REQUIRED",
-            message: "請完成一段使用鷹架的口說練習。",
+            message: evidence.languageSupport === false
+              ? "請完成一段口說練習。"
+              : "請完成一段使用鷹架的口說練習。",
           };
   }
 }
 
-export function nextStage(stage: StageId): StageId | null {
-  const index = STAGE_IDS.indexOf(stage);
-  return index >= 0 && index < STAGE_IDS.length - 1
-    ? STAGE_IDS[index + 1]
+export function nextStage(
+  stage: StageId,
+  stageIds: readonly StageId[] = STAGE_IDS,
+): StageId | null {
+  const index = stageIds.indexOf(stage);
+  return index >= 0 && index < stageIds.length - 1
+    ? stageIds[index + 1]
     : null;
 }
 

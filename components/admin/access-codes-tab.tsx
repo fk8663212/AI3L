@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MAX_CODE_BATCH, type AccessCodeStatus } from "@/lib/domain/access-codes";
 import { STAGES } from "@/lib/domain/stages";
 import type { adminOverview } from "@/lib/services/admin-service";
-import type { AccessCodeListItem } from "@/lib/services/access-code-service";
+import { GROUP_IDS, groupName, type GroupId } from "@/lib/domain/experiment";
+import type { AccessCodeListItem, NewAccessCode } from "@/lib/services/access-code-service";
 
 type Overview = Awaited<ReturnType<typeof adminOverview>>;
 type Action = (payload: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
@@ -36,7 +37,7 @@ export function AccessCodesTab({
 }: {
   data: Overview;
   action: Action;
-  setCodes: (codes: Array<{ code: string; label: string }>) => void;
+  setCodes: (codes: NewAccessCode[]) => void;
 }) {
   const tasksWithCodes = data.tasks.filter((task) => task.status !== "draft");
   const [taskId, setTaskId] = useState(
@@ -52,6 +53,7 @@ export function AccessCodesTab({
   const [loadError, setLoadError] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [count, setCount] = useState(20);
+  const [assignment, setAssignment] = useState<GroupId | "balanced">("balanced");
   const [generateExpiry, setGenerateExpiry] = useState("");
   const [bulkExpiry, setBulkExpiry] = useState("");
   const [notice, setNotice] = useState("");
@@ -194,13 +196,14 @@ export function AccessCodesTab({
                   action: "generate_codes",
                   taskId,
                   count,
+                  ...(task.config.experiment ? { group: assignment } : {}),
                   expiresAt: localInputToIso(generateExpiry),
                 },
                 (result) =>
                   `已產生 ${Array.isArray(result.codes) ? result.codes.length : 0} 組代碼。`,
               );
               if (result && Array.isArray(result.codes)) {
-                setCodes(result.codes as Array<{ code: string; label: string }>);
+                setCodes(result.codes as NewAccessCode[]);
               }
             }}
           >
@@ -217,6 +220,22 @@ export function AccessCodesTab({
                 required
               />
             </div>
+            {task.config.experiment ? (
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor="codes-group">組別分派</label>
+                <select
+                  id="codes-group"
+                  className="select"
+                  value={assignment}
+                  onChange={(event) => setAssignment(event.target.value as GroupId | "balanced")}
+                >
+                  <option value="balanced">隨機分派，兩組人數平均</option>
+                  {GROUP_IDS.map((id) => (
+                    <option key={id} value={id}>全部指定為 {groupName(task.config, id)}</option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
             <div className="field" style={{ margin: 0 }}>
               <label htmlFor="codes-expiry">有效期限（選填）</label>
               <input
@@ -242,6 +261,9 @@ export function AccessCodesTab({
           <span>
             共 {items.length} 組 · 有效 {counts.active} · 已停用 {counts.disabled} · 已過期{" "}
             {counts.expired} · 已使用 {counts.used}
+            {task?.config.experiment
+              ? GROUP_IDS.map((id) => ` · ${id} ${items.filter((item) => item.group?.startsWith(`${id} `)).length}`).join("")
+              : ""}
           </span>
           <div className="stage-panel-row" style={{ flexWrap: "wrap" }}>
             <button className="button secondary compact" type="button" onClick={load}>
@@ -344,6 +366,7 @@ export function AccessCodesTab({
                   />
                 </th>
                 <th>學生標籤</th>
+                <th>組別</th>
                 <th>狀態</th>
                 <th>有效期限</th>
                 <th>學生進度</th>
@@ -365,6 +388,7 @@ export function AccessCodesTab({
                   <td>
                     <strong>{item.label ?? "未命名"}</strong>
                   </td>
+                  <td>{item.group ?? "—"}</td>
                   <td>
                     <span className={`tag ${item.status === "active" ? "success" : item.status === "disabled" ? "danger" : "muted"}`}>
                       {STATUS_LABEL[item.status]}
@@ -401,14 +425,14 @@ export function AccessCodesTab({
               ))}
               {loading && !items.length ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <div className="table-empty-state">載入中…</div>
                   </td>
                 </tr>
               ) : null}
               {!items.length && !loading ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <div className="table-empty-state">此任務尚未產生代碼。</div>
                   </td>
                 </tr>

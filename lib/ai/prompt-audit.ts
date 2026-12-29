@@ -7,6 +7,14 @@ import {
   effectiveImageAnalysisTemplate,
   type TaskPromptConfig,
 } from "@/lib/ai/prompts";
+import {
+  adaptToLearner,
+  MAP_FEEDBACK_CONTRACT,
+  MAP_TRANSCRIPTION_PROMPT,
+  MAP_TRANSCRIPTION_SYSTEM_PROMPT,
+  promptConfigForLearner,
+} from "@/lib/ai/experiment-prompts";
+import { GROUP_IDS, type ExperimentConfig, type LearnerLevel } from "@/lib/domain/experiment";
 import { STAGES, type StageId } from "@/lib/domain/stages";
 import { hashForLog } from "@/lib/security/crypto";
 
@@ -180,9 +188,24 @@ const stageCalls: Record<
 };
 
 export function promptAuditCatalog(
-  config: TaskPromptConfig = DEFAULT_TASK_PROMPT_CONFIG,
+  savedConfig: TaskPromptConfig = DEFAULT_TASK_PROMPT_CONFIG,
   speakingTemplate?: SpeakingTemplate,
+  design: { experiment?: ExperimentConfig; learnerLevel?: LearnerLevel } = {},
 ) {
+  const config = promptConfigForLearner(savedConfig, design.learnerLevel);
+  const groups = GROUP_IDS.flatMap((id) => design.experiment ? [design.experiment.groups[id].modules] : []);
+  const extraCalls = (stage: StageId) =>
+    stage === "ai_concept_map" && groups.some((modules) => !modules.aiExpansion)
+      ? [promptCall({
+          id: "map_transcription",
+          title: "忠實轉錄學生的整合圖",
+          purpose: "只用於沒有 AI 知識擴展的組別：把學生自行查閱後的整合圖轉成數位版，不新增、不糾正、不補充。",
+          systemLabel: "Transcription system prompt",
+          systemPrompt: MAP_TRANSCRIPTION_SYSTEM_PROMPT,
+          userPromptTemplate: MAP_TRANSCRIPTION_PROMPT,
+          variables: ["student.integratedMapImage"],
+        })]
+      : [];
   return {
     baseSystemPrompt: config.baseSystemPrompt,
     baseSystemHash: hashForLog(config.baseSystemPrompt),
@@ -203,7 +226,18 @@ export function promptAuditCatalog(
     },
     stages: STAGES.map((stage) => ({
       ...stage,
-      calls: stageCalls[stage.id](config).map((call) => {
+      calls: [...stageCalls[stage.id](config), ...extraCalls(stage.id)].map((original) => {
+        let call = original;
+        const errorCheck = call.id === "concept_expansion" && groups.some((modules) => modules.aiErrorCheck);
+        if (errorCheck || design.learnerLevel === "university") {
+          const text = adaptToLearner(call.userPromptTemplate, design.learnerLevel) + (errorCheck ? `\n\n${MAP_FEEDBACK_CONTRACT}` : "");
+          call = {
+            ...call,
+            userPromptTemplate: text,
+            templateHash: hashForLog(text),
+            providerNote: errorCheck ? "最後的【疑誤標示】段落只用於勾選「AI 疑誤標示」的組別。" : call.providerNote,
+          };
+        }
         if (!speakingTemplate) return call;
         let userPromptTemplate = call.userPromptTemplate;
         if (call.id === "speaking_outline") userPromptTemplate = userPromptTemplate.replace(SPEAKING_OUTLINE_TEMPLATE, speakingOutlineTemplate(speakingTemplate));

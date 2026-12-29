@@ -42,6 +42,10 @@ import {
   RetentionPanel,
 } from "@/components/admin/data-panels";
 import { STAGES, type StageId } from "@/lib/domain/stages";
+import { ExperimentSettings } from "@/components/admin/experiment-settings";
+import { EXPERIMENT_PRESETS, LEARNER_LEVELS, experimentProblem, type ExperimentConfig, type LearnerLevel } from "@/lib/domain/experiment";
+import { csvCell } from "@/lib/domain/pre-post-report";
+import type { NewAccessCode } from "@/lib/services/access-code-service";
 import {
   SPEAKING_TEMPLATES, applySpeakingTemplateInstructions, speakingTemplateInstructions,
   speakingTemplateLabel, speakingTemplateSelection, type SpeakingTemplateChoice,
@@ -494,6 +498,13 @@ function ProvidersTab({
   );
 }
 
+function designLabel(config: Overview["tasks"][number]["config"]) {
+  const design = !config.experiment ? "不分組"
+    : config.experiment.preset === "custom" ? "自訂對照組合"
+    : EXPERIMENT_PRESETS[config.experiment.preset].label;
+  return `${design} · ${LEARNER_LEVELS[config.learnerLevel ?? "junior_high"].label}`;
+}
+
 function TasksTab({
   data,
   action,
@@ -504,7 +515,7 @@ function TasksTab({
   action: (
     payload: Record<string, unknown>,
   ) => Promise<Record<string, unknown> | null>;
-  setCodes: (value: Array<{ code: string; label: string }>) => void;
+  setCodes: (value: NewAccessCode[]) => void;
   actionError?: string;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -521,6 +532,8 @@ function TasksTab({
   const [promptConfig, setPromptConfig] = useState<PromptConfig>(
     () => promptConfigForSpeakingTemplate(structuredClone(data.taskDefaults.promptConfig), speakingTemplateSelection("spatial")),
   );
+  const [experiment, setExperiment] = useState<ExperimentConfig | null>(null);
+  const [learnerLevel, setLearnerLevel] = useState<LearnerLevel>("junior_high");
   const [message, setMessage] = useState("");
   const [formError, setFormError] = useState<{ fieldId: string; message: string } | null>(null);
   const [savingTask, setSavingTask] = useState(false);
@@ -543,6 +556,8 @@ function TasksTab({
   function resetEditor() {
     setFormError(null);
     setEditingId(null);
+    setExperiment(null);
+    setLearnerLevel("junior_high");
     setTitle("");
     setSlug("");
     setDescription("");
@@ -557,6 +572,8 @@ function TasksTab({
   function editDraft(task: Overview["tasks"][number]) {
     setFormError(null);
     setEditingId(task.id);
+    setExperiment(task.config.experiment ? structuredClone(task.config.experiment) : null);
+    setLearnerLevel(task.config.learnerLevel ?? "junior_high");
     setTitle(task.title);
     setSlug(task.slug);
     setDescription(task.description);
@@ -581,6 +598,11 @@ function TasksTab({
     if (slugProblem) {
       setFormError({ fieldId: "task-slug", message: slugProblem });
       form.querySelector<HTMLInputElement>("#task-slug")?.focus();
+      return;
+    }
+    if (experiment && experimentProblem(experiment)) {
+      // The settings block already shows what is wrong.
+      form.querySelector<HTMLSelectElement>("#task-experiment")?.focus();
       return;
     }
     const invalid = form.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input:invalid, textarea:invalid, select:invalid");
@@ -611,6 +633,8 @@ function TasksTab({
       modelId,
       promptVersion,
       speakingTemplateId,
+      experiment,
+      learnerLevel,
       retentionDays: 180,
       stageConfig,
       promptConfig,
@@ -765,6 +789,13 @@ function TasksTab({
             </div>
           </div>
 
+          <ExperimentSettings
+            experiment={experiment}
+            learnerLevel={learnerLevel}
+            onChange={setExperiment}
+            onLevelChange={setLearnerLevel}
+          />
+
           <div className="speaking-template-settings">
             <div className="field">
               <label htmlFor="task-speaking-template">講述架構模板</label>
@@ -805,7 +836,7 @@ function TasksTab({
             <summary>
               <div>
                 <strong>七階段學生指示</strong>
-                <small>這些文字會顯示在學生的對話工作區。</small>
+                <small>{experiment ? "學生只會看到自己組別有的階段；沒有 AI 的階段使用上方的自主階段指示。" : "這些文字會顯示在學生的對話工作區。"}</small>
               </div>
               <Workflow size={18} />
             </summary>
@@ -909,6 +940,7 @@ function TasksTab({
                   <br />
                   <small>{task.slug}</small>
                   <br /><small>{speakingTemplateLabel(task.config.speakingTemplate)}</small>
+                  <br /><small>{designLabel(task.config)}</small>
                 </td>
                 <td>v{task.version}</td>
                 <td>
@@ -968,12 +1000,7 @@ function TasksTab({
                               count: 20,
                             });
                             if (result && Array.isArray(result.codes)) {
-                              setCodes(
-                                result.codes as Array<{
-                                  code: string;
-                                  label: string;
-                                }>,
-                              );
+                              setCodes(result.codes as NewAccessCode[]);
                             }
                           }}
                         >
@@ -1227,6 +1254,7 @@ function PromptAuditTab({ data }: { data: Overview }) {
         </div>
         <div className="prompt-task-summary">
           <div><span>講述模板</span><strong>{speakingTemplateLabel(task.config.speakingTemplate)}</strong></div>
+          <div><span>實驗設計</span><strong>{designLabel(task.config)}</strong></div>
           <div>
             <span>識別名稱</span>
             <code>{task.slug}</code>
@@ -1421,6 +1449,7 @@ function ResearchTab({
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [sessionError, setSessionError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedSession = sessionPage.items.find((item) => item.id === selected);
   const [stage, setStage] = useState<StageId>("pretest");
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -1553,6 +1582,7 @@ function ResearchTab({
           <thead>
             <tr>
               <th>學生標籤</th>
+              <th>組別</th>
               <th>任務</th>
               <th>匿名工作階段</th>
               <th>目前階段</th>
@@ -1565,6 +1595,7 @@ function ResearchTab({
             {sessionPage.items.map((session) => (
               <tr key={session.id}>
                 <td>{session.studentLabel ?? "未命名"}</td>
+                <td>{session.group ?? "—"}</td>
                 <td>{session.taskTitle}</td>
                 <td>
                   <code>{session.id.slice(0, 12)}</code>
@@ -1623,7 +1654,7 @@ function ResearchTab({
             ))}
             {!sessionPage.items.length ? (
               <tr>
-                <td colSpan={7}>
+                <td colSpan={8}>
                   <div className="table-empty-state">
                     找不到符合條件的 Session。
                   </div>
@@ -1698,7 +1729,7 @@ function ResearchTab({
                 value={stage}
                 onChange={(event) => setStage(event.target.value as StageId)}
               >
-                {STAGES.map((item) => (
+                {(selectedSession?.stages ?? STAGES).map((item) => (
                   <option value={item.id} key={item.id}>
                     {item.order}. {item.title}
                   </option>
@@ -1781,7 +1812,7 @@ export function AdminDashboard({
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [codes, setCodes] = useState<Array<{ code: string; label: string }>>([]);
+  const [codes, setCodes] = useState<NewAccessCode[]>([]);
 
   const heading = useMemo(
     () =>
@@ -1839,9 +1870,10 @@ export function AdminDashboard({
   }
 
   function downloadCodes() {
+    const grouped = codes.some((item) => item.group);
     const csv = [
-      "label,code",
-      ...codes.map((item) => `${item.label},${item.code}`),
+      grouped ? "label,code,group" : "label,code",
+      ...codes.map((item) => [item.label, item.code, ...(grouped ? [item.group] : [])].map(csvCell).join(",")),
     ].join("\n");
     const url = URL.createObjectURL(
       new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }),
@@ -1955,10 +1987,13 @@ export function AdminDashboard({
             <p style={{ color: "var(--ink-soft)" }}>
               資料庫只保存 HMAC；關閉前請下載 CSV 並安全交付學生。
             </p>
+            {codes.some((item) => item.group) ? (
+              <div className="info-banner">組別只給老師看。發代碼時請拿掉組別，以免學生知道自己在哪一組。</div>
+            ) : null}
             <textarea
               className="textarea code-input"
               readOnly
-              value={codes.map((item) => `${item.label}, ${item.code}`).join("\n")}
+              value={codes.map((item) => [item.label, item.code, item.group].filter(Boolean).join(", ")).join("\n")}
               style={{ minHeight: 280 }}
             />
             <button className="button" type="button" onClick={downloadCodes}>

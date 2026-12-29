@@ -1,5 +1,6 @@
 import { conceptMapSchema } from "@/lib/ai/schemas";
 import { validSpeakingOutline } from "@/lib/domain/speaking-outline";
+import { selfDirectedStage, type StudentFlow } from "@/lib/domain/experiment";
 import type { StageId } from "@/lib/domain/stages";
 import type { SpeakingTemplate } from "@/lib/domain/speaking-templates";
 
@@ -25,7 +26,7 @@ function count(value: unknown): number {
 export function stageChecklist(
   stage: StageId,
   artifacts: readonly ArtifactLike[],
-  recording: { minimumSeconds?: number; maximumSeconds?: number; speakingTemplate?: SpeakingTemplate } = {},
+  recording: { minimumSeconds?: number; maximumSeconds?: number; speakingTemplate?: SpeakingTemplate; flow?: StudentFlow } = {},
 ): ChecklistStep[] {
   const find = (type: string, stageId: StageId = stage) =>
     artifacts.find((item) => item.stageId === stageId && item.type === type);
@@ -34,6 +35,13 @@ export function stageChecklist(
     recording.minimumSeconds && recording.maximumSeconds
       ? `${recording.minimumSeconds}–${recording.maximumSeconds} 秒`
       : "";
+
+  const alone = Boolean(recording.flow && selfDirectedStage(recording.flow, stage));
+  const resources = recording.flow?.shared.resourceLog
+    ? [{ label: "記下你查閱的資料", done: has("resource_log", "ai_concept_map") }]
+    : [];
+  // The outline belongs to the AI language support.
+  const speakingTemplate = recording.flow?.modules.aiLanguage === false ? undefined : recording.speakingTemplate;
 
   switch (stage) {
     case "pretest":
@@ -64,6 +72,13 @@ export function stageChecklist(
       const decisions = find("concept_decisions");
       const map = conceptMapSchema.safeParse(decisions?.data.accepted);
       const outline = find("speaking_outline");
+      if (alone) {
+        return [
+          ...resources,
+          { label: "上傳查閱資料後整合的概念圖", done: has("image") },
+          { label: "核對並確認數位版概念圖", done: Boolean(decisions) && count(decisions?.data.pending) === 0 },
+        ];
+      }
       return [
         {
           label: "產生 AI 擴充概念圖",
@@ -73,13 +88,20 @@ export function stageChecklist(
           label: "決定保留或移除每個 AI 新增的概念與關係",
           done: Boolean(decisions) && count(decisions?.data.pending) === 0,
         },
-        ...(recording.speakingTemplate ? [{
+        ...resources,
+        ...(speakingTemplate ? [{
           label: "建立任務指定的 Macro／Micro 講述架構",
-          done: map.success && Boolean(validSpeakingOutline(outline?.data, map.data, recording.speakingTemplate)),
+          done: map.success && Boolean(validSpeakingOutline(outline?.data, map.data, speakingTemplate)),
         }] : []),
       ];
     }
     case "sentence_scaffold": {
+      if (alone) {
+        return [
+          { label: "寫下並保存至少 3 個自己的英文句子", done: count(find("sentences")?.data.sentences) >= 3 },
+          { label: "錄一段口說練習", done: has("audio") },
+        ];
+      }
       const map = conceptMapSchema.safeParse(find("concept_decisions", "ai_concept_map")?.data.accepted);
       const outline = find("speaking_outline", "ai_concept_map");
       const hasOutline = map.success && validSpeakingOutline(outline?.data, map.data, recording.speakingTemplate ?? null);

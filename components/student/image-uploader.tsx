@@ -12,7 +12,7 @@ type UploadStep =
   | "uploading"
   | "fallback"
   | "saving";
-type ImageUploadStage = "visualization" | "self_concept_map";
+type ImageUploadStage = "visualization" | "self_concept_map" | "ai_concept_map";
 
 const DIRECT_UPLOAD_IDLE_TIMEOUT_MS = 12_000;
 const DIRECT_UPLOAD_TOTAL_TIMEOUT_MS = 45_000;
@@ -262,9 +262,7 @@ export function ImageUploader({
           ? `正在安全上傳${progress > 0 ? ` ${progress}%` : "…"}`
           : step === "fallback"
             ? "直傳較慢，正在切換備援通道…"
-            : stage === "visualization"
-              ? "圖片已保存，正在請 AI 預先辨識更多單字…"
-              : "正在確認圖片已保存…";
+            : "正在確認圖片已保存…";
   const progressIsDeterminate =
     step === "uploading" || step === "saving";
   const displayedProgress =
@@ -319,7 +317,9 @@ export function ImageUploader({
               <strong>
                 {stage === "visualization"
                   ? "點此拍攝或選擇手繪情境圖"
-                  : "點此拍攝或選擇手繪概念圖"}
+                  : stage === "ai_concept_map"
+                    ? "點此拍攝或選擇整合後的概念圖"
+                    : "點此拍攝或選擇手繪概念圖"}
               </strong>
               <br />
               支援 HEIC、HEIF、JPG、PNG、WebP，並會移除相片定位資訊

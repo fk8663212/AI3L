@@ -15,7 +15,8 @@ import {
   escapeLikeLiteral,
   normalizeAdminSessionPage,
 } from "@/lib/domain/admin-sessions";
-import { STAGES, type StageId } from "@/lib/domain/stages";
+import { flowStages, groupName, studentFlow } from "@/lib/domain/experiment";
+import { STAGES, type StageDefinition, type StageId } from "@/lib/domain/stages";
 import { ApiError } from "@/lib/security/request";
 
 export type AdminSessionViewMode = "student" | "full";
@@ -23,6 +24,9 @@ export type AdminSessionViewMode = "student" | "full";
 export type AdminSessionListItem = {
   id: string;
   studentLabel: string | null;
+  group: string | null;
+  /** The stages this student goes through; the only ones to move them to. */
+  stages: Array<Pick<StageDefinition, "id" | "order" | "title">>;
   taskId: string;
   taskTitle: string;
   currentStage: StageId;
@@ -44,6 +48,10 @@ export type AdminSessionListPage = {
 export type AdminSessionMeta = {
   id: string;
   studentLabel: string | null;
+  group?: string | null;
+  teacherReview?: boolean;
+  /** This student's stages; all seven when the task has no groups. */
+  stages?: StageDefinition[];
   taskId: string;
   taskTitle: string;
   taskDescription: string;
@@ -141,6 +149,8 @@ export async function listAdminSessions(
       taskTitle: tasks.title,
       currentStage: studentSessions.currentStage,
       stageStatus: studentSessions.stageStatus,
+      groupId: studentSessions.groupId,
+      config: tasks.config,
       startedAt: studentSessions.startedAt,
       completedAt: studentSessions.completedAt,
     })
@@ -156,8 +166,10 @@ export async function listAdminSessions(
   const total = Number(countRows[0]?.total ?? 0);
 
   return {
-    items: rows.map((row) => ({
+    items: rows.map(({ groupId, config, ...row }) => ({
       ...row,
+      group: groupName(config, groupId),
+      stages: flowStages(studentFlow(config, groupId)).map(({ id, order, title }) => ({ id, order, title })),
       startedAt: row.startedAt.toISOString(),
       completedAt: row.completedAt?.toISOString() ?? null,
     })),
@@ -186,6 +198,8 @@ export async function getAdminSessionMeta(
       currentStage: studentSessions.currentStage,
       stageStatus: studentSessions.stageStatus,
       stateVersion: studentSessions.stateVersion,
+      groupId: studentSessions.groupId,
+      config: tasks.config,
       consentVersion: studentSessions.consentVersion,
       consentedAt: studentSessions.consentedAt,
       startedAt: studentSessions.startedAt,
@@ -202,8 +216,13 @@ export async function getAdminSessionMeta(
     throw new ApiError(404, "SESSION_NOT_FOUND", "找不到工作階段。");
   }
 
+  const { groupId, config, ...meta } = row;
+  const flow = studentFlow(config, groupId);
   return {
-    ...row,
+    ...meta,
+    group: groupName(config, groupId),
+    teacherReview: flow.shared.teacherReview,
+    stages: flowStages(flow),
     consentedAt: row.consentedAt?.toISOString() ?? null,
     startedAt: row.startedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
@@ -237,7 +256,7 @@ export function buildAdminSessionLearningRecord(
 ): AdminSessionLearningRecord {
   return {
     session,
-    stages: STAGES.map((stage) => ({
+    stages: (session.stages ?? STAGES).map((stage) => ({
       id: stage.id,
       order: stage.order,
       title: stage.title,

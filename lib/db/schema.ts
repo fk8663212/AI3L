@@ -105,6 +105,8 @@ export const accessCodes = pgTable(
       .references(() => tasks.id, { onDelete: "cascade" }),
     codeHash: varchar("code_hash", { length: 128 }).notNull(),
     label: varchar("label", { length: 120 }),
+    /** Experiment group (G1/G2); null when the task has no groups. */
+    groupId: varchar("group_id", { length: 8 }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
     createdAt,
@@ -125,6 +127,8 @@ export const studentSessions = pgTable(
     accessCodeId: uuid("access_code_id")
       .notNull()
       .references(() => accessCodes.id, { onDelete: "restrict" }),
+    /** Copied from the access code when the session starts. */
+    groupId: varchar("group_id", { length: 8 }),
     currentStage: varchar("current_stage", { length: 40 })
       .$type<StageId>()
       .notNull()

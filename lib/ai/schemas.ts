@@ -52,11 +52,15 @@ const storedEnrichmentSchema = knowledgeEnrichmentSchema.extend({
   confirmedByStudent: z.boolean().optional(),
 });
 
+/** Everyday categories, then the ones only subject-knowledge tasks use. */
+export const LIFE_CATEGORIES = ["person", "object", "event", "place", "feeling", "quality"] as const;
+export const NODE_CATEGORIES = [...LIFE_CATEGORIES, "concept", "process", "principle"] as const;
+
 export const conceptNodeSchema = z.object({
   id: z.string(),
   labelEn: z.string().min(1),
   labelZh: z.string().min(1),
-  category: z.enum(["person", "object", "event", "place", "feeling", "quality"]),
+  category: z.enum(NODE_CATEGORIES),
   source: z.enum(["student", "ai"]),
   enrichment: storedEnrichmentSchema.nullish(),
 });
@@ -97,8 +101,12 @@ export const generatedConceptMapSchema = z.object({
 });
 
 /** New model responses explicitly distinguish inferred knowledge from the inputs. */
-export const enrichedConceptMapGenerationSchema = generatedConceptMapSchema.extend({
-  nodes: z.array(conceptNodeSchema.extend({ enrichment: knowledgeEnrichmentSchema.nullable() })).min(3).max(20),
+export const enrichedConceptMapGenerationSchema = enrichedMapGenerationSchema(LIFE_CATEGORIES);
+
+/** University tasks may also use the subject-knowledge categories. */
+export function enrichedMapGenerationSchema(categories: readonly (typeof NODE_CATEGORIES)[number][]) {
+  return generatedConceptMapSchema.extend({
+  nodes: z.array(conceptNodeSchema.extend({ category: z.enum(categories), enrichment: knowledgeEnrichmentSchema.nullable() })).min(3).max(20),
   edges: z.array(conceptEdgeSchema.extend({ enrichment: knowledgeEnrichmentSchema.nullable() })).min(2).max(40),
 }).superRefine((map, ctx) => {
   const ids = new Set<string>();
@@ -116,6 +124,13 @@ export const enrichedConceptMapGenerationSchema = generatedConceptMapSchema.exte
       ctx.addIssue({ code: "custom", path: ["edges", index, "enrichment"], message: "連到背景補述的關係也必須標記為待確認建議。" });
     }
   });
+  });
+}
+
+/** A faithful digital copy of the student's own integrated map. */
+export const mapTranscriptionSchema = z.object({
+  nodes: z.array(z.object({ id: z.string().min(1), labelEn: z.string().min(1), labelZh: z.string().min(1) })).min(1).max(40),
+  edges: z.array(z.object({ id: z.string().min(1), from: z.string(), to: z.string(), relationEn: z.string().min(1), relationZh: z.string().min(1) })).max(80),
 });
 
 export type ConceptMap = z.infer<typeof conceptMapSchema>;

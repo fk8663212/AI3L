@@ -20,6 +20,9 @@ import {
   assertSameOrigin,
 } from "@/lib/security/request";
 import { getAdminClaims } from "@/lib/security/session";
+import { experimentSchema, groupIdSchema, learnerLevelSchema } from "@/lib/domain/experiment";
+import { teacherReviewItemSchema } from "@/lib/domain/teacher-review";
+import { saveTeacherReview } from "@/lib/services/teacher-review-service";
 import { STAGE_IDS } from "@/lib/domain/stages";
 import { MAX_CODE_BATCH } from "@/lib/domain/access-codes";
 import { deleteModel, setModelEnabled, testModel } from "@/lib/services/model-service";
@@ -101,6 +104,8 @@ const bodySchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("save_task"),
     speakingTemplateId: speakingTemplateIdSchema.or(z.literal("legacy")).optional(),
+    experiment: experimentSchema.nullable().optional(),
+    learnerLevel: learnerLevelSchema.optional(),
     id: z.string().uuid().optional(),
     title: z.string().min(2).max(180),
     slug: z.string().max(500).optional(),
@@ -146,6 +151,7 @@ const bodySchema = z.discriminatedUnion("action", [
     action: z.literal("generate_codes"),
     taskId: z.string().uuid(),
     count: z.number().int().min(1).max(MAX_CODE_BATCH),
+    group: groupIdSchema.or(z.literal("balanced")).optional(),
     expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   }),
   z.object({
@@ -163,6 +169,13 @@ const bodySchema = z.discriminatedUnion("action", [
     action: z.literal("delete_codes"),
     taskId: z.string().uuid(),
     codeIds: z.array(z.string().uuid()).min(1).max(MAX_CODE_BATCH),
+  }),
+  z.object({
+    action: z.literal("save_teacher_review"),
+    sessionId: z.string().uuid(),
+    sourceArtifactId: z.string().uuid(),
+    items: z.array(teacherReviewItemSchema).min(1).max(150),
+    note: z.string().trim().max(2_000),
   }),
   z.object({
     action: z.literal("override_stage"),
@@ -231,6 +244,7 @@ export async function POST(request: Request) {
             body.taskId,
             body.count,
             body.expiresAt ? new Date(body.expiresAt) : null,
+            body.group,
           ),
         };
         break;
@@ -247,6 +261,9 @@ export async function POST(request: Request) {
         break;
       case "delete_codes":
         data = await deleteUnusedAccessCodes(body);
+        break;
+      case "save_teacher_review":
+        data = await saveTeacherReview(body);
         break;
       case "override_stage":
         data = await overrideSessionStage(body);

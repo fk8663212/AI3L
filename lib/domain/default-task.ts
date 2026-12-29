@@ -1,4 +1,5 @@
 import { POSTTEST_REFERENCE_INSTRUCTION, type StageId } from "@/lib/domain/stages";
+import { experimentSchema, learnerLevelSchema, type ExperimentConfig, type LearnerLevel } from "@/lib/domain/experiment";
 import type { SpeakingTemplate } from "@/lib/domain/speaking-templates";
 import {
   DEFAULT_TASK_PROMPT_CONFIG,
@@ -15,6 +16,9 @@ export type TaskStageConfig = {
 
 export type TaskConfig = {
   speakingTemplate?: SpeakingTemplate;
+  /** Two-group design; absent = every student takes the original stages. */
+  experiment?: ExperimentConfig;
+  learnerLevel?: LearnerLevel;
   locale: "zh-TW";
   targetLanguage: "en";
   consentText: string;
@@ -85,7 +89,11 @@ export function normalizeTaskConfig(
     LEGACY_TYPED_CONCEPT_EXPANSION_PROMPT_TEMPLATE
       ? DEFAULT_TASK_PROMPT_CONFIG.conceptExpansionTemplate
       : sourcePrompts?.conceptExpansionTemplate;
+  const learnerLevel = learnerLevelSchema.safeParse(config?.learnerLevel);
   return {
+    // A damaged design must fail loudly, not silently drop the groups.
+    ...(config?.experiment ? { experiment: experimentSchema.parse(config.experiment) } : {}),
+    ...(learnerLevel.success ? { learnerLevel: learnerLevel.data } : {}),
     ...(config?.speakingTemplate ? { speakingTemplate: config.speakingTemplate } : {}),
     locale: config?.locale ?? DEFAULT_TASK_CONFIG.locale,
     targetLanguage:

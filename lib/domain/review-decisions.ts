@@ -1,4 +1,4 @@
-import type { ConceptMap } from "@/lib/ai/schemas";
+import { NODE_CATEGORIES, type ConceptMap } from "@/lib/ai/schemas";
 
 export class ReviewDecisionError extends Error {
   constructor(
@@ -169,7 +169,7 @@ export type ConceptEditInput = {
   }>;
 };
 
-const CATEGORIES = ["person", "object", "event", "place", "feeling", "quality"] as const;
+const CATEGORIES = NODE_CATEGORIES;
 type Category = (typeof CATEGORIES)[number];
 const ID_PATTERN = /^[\w-]{1,64}$/u;
 export const MAX_EDITED_NODES = 40;

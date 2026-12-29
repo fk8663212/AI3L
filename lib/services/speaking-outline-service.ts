@@ -5,7 +5,8 @@ import { aiRuns, artifacts, tasks } from "@/lib/db/schema";
 import { sameSpeakingTemplate, type SpeakingTemplate } from "@/lib/domain/speaking-templates";
 import { conceptMapSchema } from "@/lib/ai/schemas";
 import { generateStructured } from "@/lib/ai/provider";
-import { taskAIContext } from "@/lib/ai/provider-service";
+import { promptConfigForLearner } from "@/lib/ai/experiment-prompts";
+import { assertAIAllowed, taskAIContext } from "@/lib/ai/provider-service";
 import { speakingOutlinePrompt } from "@/lib/ai/speaking-outline-prompt";
 import {
   conceptMapSignature,
@@ -26,6 +27,7 @@ import {
 
 async function outlineContext(sessionId: string) {
   const view = await getSessionView(sessionId);
+  assertAIAllowed(view.flow.modules.aiLanguage);
   if (
     !["ai_concept_map", "sentence_scaffold"].includes(view.session.currentStage)
   )
@@ -115,8 +117,10 @@ export async function generateSpeakingOutline(sessionId: string) {
       modelId: context.task.modelId,
       schemaName: "speaking_outline",
       schema: outlineGenerationSchema(map, template),
-      system: normalizeTaskConfig(context.task.config).promptConfig
-        .baseSystemPrompt,
+      system: promptConfigForLearner(
+        normalizeTaskConfig(context.task.config).promptConfig,
+        view.flow.learnerLevel,
+      ).baseSystemPrompt,
       prompt,
     });
     const plan = outlineGenerationSchema(map, template).parse(output.value);
