@@ -22,6 +22,12 @@ import {
   taskDeletionAllowed,
   taskDeletionConfirmation,
 } from "@/lib/domain/task-deletion";
+import {
+  experimentProblem,
+  studentFlow,
+  type ExperimentConfig,
+  type LearnerLevel,
+} from "@/lib/domain/experiment";
 import { STAGE_IDS } from "@/lib/domain/stages";
 import {
   normalizeStageOverrideReason,
@@ -180,7 +186,7 @@ export async function adminOverview() {
       return {
         ...row,
         config,
-        promptAudit: promptAuditCatalog(config.promptConfig, config.speakingTemplate),
+        promptAudit: promptAuditCatalog(config.promptConfig, config.speakingTemplate, config),
       };
     }),
     sessionStats: {
@@ -336,6 +342,10 @@ export async function addCustomModel(input: {
 
 export async function saveTaskDraft(input: {
   speakingTemplateId?: SpeakingTemplateChoice;
+  /** null removes the two-group design; undefined keeps what the draft has. */
+  experiment?: ExperimentConfig | null;
+  learnerLevel?: LearnerLevel;
+  testMode?: boolean;
   id?: string;
   title: string;
   slug?: string;
@@ -351,9 +361,14 @@ export async function saveTaskDraft(input: {
   const requestedSlug = normalizeTaskSlug(input.slug ?? "");
   const slugProblem = taskSlugProblem(requestedSlug);
   if (slugProblem) throw new ApiError(400, "INVALID_TASK_SLUG", slugProblem);
+  const designProblem = input.experiment ? experimentProblem(input.experiment) : null;
+  if (designProblem) throw new ApiError(400, "INVALID_EXPERIMENT", designProblem);
   const config = normalizeTaskConfig({
     ...DEFAULT_TASK_CONFIG,
     speakingTemplate: speakingTemplateSelection(input.speakingTemplateId),
+    experiment: input.experiment ?? undefined,
+    learnerLevel: input.learnerLevel,
+    testMode: input.testMode,
     retentionDays: input.retentionDays,
     stageConfig: input.stageConfig,
     promptConfig: input.promptConfig,
@@ -372,6 +387,10 @@ export async function saveTaskDraft(input: {
       ...config,
       speakingTemplate: input.speakingTemplateId === undefined
         ? current.config.speakingTemplate : config.speakingTemplate,
+      experiment: input.experiment === undefined
+        ? current.config.experiment : config.experiment,
+      learnerLevel: input.learnerLevel ?? current.config.learnerLevel,
+      testMode: input.testMode ?? current.config.testMode,
     });
     const duplicate = await db.query.tasks.findFirst({
       where: and(
@@ -478,7 +497,8 @@ export async function createTaskRevision(input: {
       provider: source.provider,
       modelId: source.modelId,
       promptVersion: input.promptVersion,
-      config: normalizeTaskConfig(source.config),
+      // A new version after a trial run is usually the real study.
+      config: normalizeTaskConfig({ ...source.config, testMode: false }),
       status: "draft",
     })
     .returning({ id: tasks.id });
@@ -647,6 +667,10 @@ export async function overrideSessionStage(input: {
     if (!session) {
       throw new ApiError(404, "SESSION_NOT_FOUND", "找不到工作階段。");
     }
+    const task = await tx.query.tasks.findFirst({ where: eq(tasks.id, session.taskId) });
+    if (!studentFlow(task!.config, session.groupId).stageIds.includes(input.stageId)) {
+      throw new ApiError(409, "STAGE_NOT_IN_CONDITION", "這位學生的組別沒有這個階段。");
+    }
 
     const now = new Date();
     const updated = await tx
@@ -780,6 +804,7 @@ export async function exportResearchData(taskId?: string) {
         id: accessCodes.id,
         taskId: accessCodes.taskId,
         label: accessCodes.label,
+        groupId: accessCodes.groupId,
         expiresAt: accessCodes.expiresAt,
         disabledAt: accessCodes.disabledAt,
         createdAt: accessCodes.createdAt,
@@ -799,7 +824,7 @@ export async function exportResearchData(taskId?: string) {
       return {
         ...row,
         config,
-        promptAudit: promptAuditCatalog(config.promptConfig, config.speakingTemplate),
+        promptAudit: promptAuditCatalog(config.promptConfig, config.speakingTemplate, config),
       };
     }),
     accessCodes: codeRows.filter((row) => taskIds.has(row.taskId)),

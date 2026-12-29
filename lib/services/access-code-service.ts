@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { and, asc, eq, inArray, isNull, notExists } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
@@ -8,13 +8,18 @@ import {
   tasks,
 } from "@/lib/db/schema";
 import { accessCodeStatus, type AccessCodeStatus } from "@/lib/domain/access-codes";
+import { balancedGroups, groupName, type GroupId } from "@/lib/domain/experiment";
 import type { StageId } from "@/lib/domain/stages";
 import { hashAccessCode } from "@/lib/security/crypto";
 import { ApiError } from "@/lib/security/request";
 
+/** Returned once, when codes are made; the group is for the teacher only. */
+export type NewAccessCode = { code: string; label: string; group: string | null };
+
 export type AccessCodeListItem = {
   id: string;
   label: string | null;
+  group: string | null;
   status: AccessCodeStatus;
   expiresAt: string | null;
   disabledAt: string | null;
@@ -53,7 +58,9 @@ export async function generateAccessCodes(
   taskId: string,
   count: number,
   expiresAt: Date | null = null,
-): Promise<Array<{ code: string; label: string }>> {
+  /** Only used by tasks with groups: random and balanced, or one group. */
+  group: GroupId | "balanced" = "balanced",
+): Promise<NewAccessCode[]> {
   const db = getDb();
   const task = await db.query.tasks.findFirst({ where: eq(tasks.id, taskId) });
   if (!task || task.status !== "published") {
@@ -64,7 +71,7 @@ export async function generateAccessCodes(
   // Continue after the highest existing "Student NNN" label. Counting rows
   // would reuse a label once codes have been deleted.
   const labels = await db
-    .select({ label: accessCodes.label })
+    .select({ label: accessCodes.label, groupId: accessCodes.groupId, disabledAt: accessCodes.disabledAt })
     .from(accessCodes)
     .where(eq(accessCodes.taskId, taskId));
   const offset = labels.reduce((max, row) => {
@@ -72,8 +79,16 @@ export async function generateAccessCodes(
     return match ? Math.max(max, Number(match[1])) : max;
   }, 0);
 
+  const inGroup = (id: GroupId) => labels.filter((row) => row.groupId === id && !row.disabledAt).length;
+  const groups = !task.config.experiment
+    ? null
+    : group === "balanced"
+      ? balancedGroups(count, { G1: inGroup("G1"), G2: inGroup("G2") }, (max) => randomInt(max))
+      : Array.from({ length: count }, () => group);
+
   const output = Array.from({ length: count }, (_, index) => ({
     code: newAccessCode(),
+    groupId: groups?.[index] ?? null,
     label: `Student ${String(offset + index + 1).padStart(3, "0")}`,
   }));
   await db.insert(accessCodes).values(
@@ -81,27 +96,31 @@ export async function generateAccessCodes(
       taskId,
       codeHash: hashAccessCode(item.code),
       label: item.label,
+      groupId: item.groupId,
       expiresAt,
     })),
   );
   await audit("access_codes.generated", taskId, {
     count,
     expiresAt: expiresAt?.toISOString() ?? null,
+    ...(groups ? { assignment: group, G1: groups.filter((id) => id === "G1").length, G2: groups.filter((id) => id === "G2").length } : {}),
   });
-  return output;
+  return output.map(({ code, label, groupId }) => ({ code, label, group: groupName(task.config, groupId) }));
 }
 
 export async function listAccessCodes(taskId: string): Promise<AccessCodeListItem[]> {
   const now = new Date();
   const rows = await getDb()
-    .select({ code: accessCodes, session: studentSessions })
+    .select({ code: accessCodes, session: studentSessions, config: tasks.config })
     .from(accessCodes)
+    .innerJoin(tasks, eq(accessCodes.taskId, tasks.id))
     .leftJoin(studentSessions, eq(studentSessions.accessCodeId, accessCodes.id))
     .where(eq(accessCodes.taskId, taskId))
     .orderBy(asc(accessCodes.createdAt), asc(accessCodes.label));
-  return rows.map(({ code, session }) => ({
+  return rows.map(({ code, session, config }) => ({
     id: code.id,
     label: code.label,
+    group: groupName(config, code.groupId),
     status: accessCodeStatus(code, now),
     expiresAt: code.expiresAt?.toISOString() ?? null,
     disabledAt: code.disabledAt?.toISOString() ?? null,

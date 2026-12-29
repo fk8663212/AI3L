@@ -5,6 +5,9 @@ import {
   FullSessionLearningRecord,
   ReadonlyStudentSession,
 } from "@/components/admin/session-readonly";
+import { TeacherReviewForm } from "@/components/admin/teacher-review-form";
+import { conceptMapSchema } from "@/lib/ai/schemas";
+import { teacherReviewSchema } from "@/lib/domain/teacher-review";
 import { SessionPrintControls } from "@/components/admin/session-print-controls";
 import { ApiError } from "@/lib/security/request";
 import { getAdminClaims } from "@/lib/security/session";
@@ -84,6 +87,23 @@ export default async function AdminSessionPage({
     throw error;
   }
 
+  const session = data.mode === "full" ? data.record.session : data.session;
+  const current = data.mode === "full"
+    ? data.record.stages.flatMap((stage) => stage.artifacts).filter((item) => !item.supersededAt)
+    : data.view.artifacts;
+  const decisions = current.find((item) => item.type === "concept_decisions");
+  const finalMap = conceptMapSchema.safeParse(decisions?.data.accepted);
+  const savedReview = teacherReviewSchema.safeParse(current.find((item) => item.type === "teacher_review")?.data);
+  const teacherReview = session.teacherReview && session.completedAt && decisions && finalMap.success ? (
+    <TeacherReviewForm
+      key={decisions.id}
+      sessionId={sessionId}
+      sourceArtifactId={decisions.id}
+      map={finalMap.data}
+      saved={savedReview.success ? savedReview.data : null}
+    />
+  ) : null;
+
   if (data.mode === "full") {
     return (
       <main className="session-preview-page">
@@ -92,6 +112,7 @@ export default async function AdminSessionPage({
           mode={data.mode}
           autoPrint={autoPrint}
         />
+        {teacherReview}
         <FullSessionLearningRecord record={data.record} />
       </main>
     );
@@ -104,6 +125,7 @@ export default async function AdminSessionPage({
         mode={data.mode}
         autoPrint={autoPrint}
       />
+      {teacherReview}
       <ReadonlyStudentSession view={data.view} session={data.session} />
     </main>
   );

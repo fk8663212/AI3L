@@ -10,7 +10,8 @@ import {
   assertSameOrigin,
 } from "@/lib/security/request";
 import { getStudentClaims } from "@/lib/security/session";
-import { invalidateImageAnalysisAfterSourceDeletion } from "@/lib/ai/provider-service";
+import { imageUploadStage } from "@/lib/domain/experiment";
+import { invalidateImageAnalysisAfterSourceDeletion, invalidateIntegratedMap } from "@/lib/ai/provider-service";
 import {
   getSessionView,
   saveUploadedImage,
@@ -24,7 +25,7 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
-const imageStageSchema = z.enum(["visualization", "self_concept_map"]);
+const imageStageSchema = z.enum(["visualization", "self_concept_map", "ai_concept_map"]);
 const deleteImageSchema = z.object({
   artifactId: z.string().uuid(),
 });
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
     if (!view.session.consented) {
       throw new ApiError(409, "CONSENT_REQUIRED", "請先完成研究同意程序。");
     }
-    if (view.session.currentStage !== stage) {
+    if (view.session.currentStage !== stage || !imageUploadStage(view.flow, stage)) {
       throw new ApiError(
         409,
         "STAGE_LOCKED",
@@ -218,7 +219,9 @@ export async function DELETE(request: Request) {
         "圖片刪除失敗，原圖片已保留，請稍後再試。",
       );
     }
-    if (stage.data === "visualization") {
+    if (stage.data === "ai_concept_map") {
+      await invalidateIntegratedMap(claims.sessionId);
+    } else if (stage.data === "visualization") {
       try {
         await invalidateImageAnalysisAfterSourceDeletion(claims.sessionId);
       } catch (error) {

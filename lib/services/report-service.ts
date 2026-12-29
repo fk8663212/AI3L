@@ -1,13 +1,16 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { groupName } from "@/lib/domain/experiment";
 import {
   accessCodes,
   artifacts,
   auditLogs,
   studentSessions,
+  tasks,
 } from "@/lib/db/schema";
 import {
   measuresFrom,
+  summarizeByGroup,
   summarizePrePost,
   type PrePostRow,
 } from "@/lib/domain/pre-post-report";
@@ -15,9 +18,10 @@ import {
 export async function prePostReport(taskId: string) {
   const db = getDb();
   const sessions = await db
-    .select({ session: studentSessions, label: accessCodes.label })
+    .select({ session: studentSessions, label: accessCodes.label, config: tasks.config })
     .from(studentSessions)
     .innerJoin(accessCodes, eq(studentSessions.accessCodeId, accessCodes.id))
+    .innerJoin(tasks, eq(studentSessions.taskId, tasks.id))
     .where(eq(studentSessions.taskId, taskId))
     .orderBy(asc(accessCodes.label));
   const sessionIds = sessions.map((row) => row.session.id);
@@ -49,15 +53,17 @@ export async function prePostReport(taskId: string) {
       evaluation: find(sessionId, stageId, "speech_evaluation"),
     });
 
-  const rows: PrePostRow[] = sessions.map(({ session, label }) => ({
+  const rows: PrePostRow[] = sessions.map(({ session, label, config }) => ({
     sessionId: session.id,
     studentLabel: label,
+    group: groupName(config, session.groupId),
+    testMode: config.testMode === true,
     completed: Boolean(session.completedAt),
     currentStage: session.currentStage,
     pre: measures(session.id, "pretest"),
     post: measures(session.id, "posttest"),
   }));
-  return { rows, summary: summarizePrePost(rows) };
+  return { rows, summary: summarizePrePost(rows), groups: summarizeByGroup(rows) };
 }
 
 export const AUDIT_PAGE_SIZE = 50;

@@ -24,6 +24,8 @@ import type {
 import { AnnotatedImageCard } from "@/components/student/annotated-image-card";
 import { StageStepper } from "@/components/student/stage-stepper";
 import { ConceptMapCard } from "@/components/student/concept-map-card";
+import { FEEDBACK_KIND_LABELS, parseMapFeedback, type FeedbackDecision } from "@/lib/domain/map-feedback";
+import { VERDICTS, teacherReviewSchema } from "@/lib/domain/teacher-review";
 import { SessionArtifactImage } from "@/components/admin/session-print-controls";
 
 type ReadonlyMessage = {
@@ -77,6 +79,11 @@ function ReadonlyMessageContent({ message }: { message: ReadonlyMessage }) {
   if (message.kind === "posttest_reference_navigation") return <p>錄音參考圖：{String(message.content.sectionTitle ?? "完整概念圖")} · {message.content.mode === "single" ? "單層概念圖" : "Macro／Micro 雙層圖"} · 無句首與示範句</p>;
   if (message.kind === "speaking_navigation") return <p>瀏覽段落：{String(message.content.sectionTitle ?? message.content.sectionId)} · {message.content.mode === "single" ? "單層概念圖" : "Macro／Micro 雙層圖"} · {message.content.hintsVisible ? "顯示英文提示" : "未顯示英文提示"}</p>;
   if (["speaking_outline", "speaking_outline_edit"].includes(message.kind) && Array.isArray(message.content.sections)) return <ol>{message.content.sections.map((section: { id: string; titleZh: string; titleEn: string }) => <li key={section.id}>{section.titleZh} · {section.titleEn}</li>)}</ol>;
+  if (message.kind === "resource_log") return <ResourceLog data={message.content} />;
+  if (message.kind === "ai_concept_map" && message.content.origin === "student_integration") {
+    const parsed = conceptMapSchema.safeParse(message.content);
+    if (parsed.success) return <ConceptMapCard map={parsed.data} title="學生整合圖的數位版（只轉錄）" />;
+  }
   if (message.kind === "labels") {
     return (
       <div className="chip-list">
@@ -148,6 +155,109 @@ function ReadonlyMessageContent({ message }: { message: ReadonlyMessage }) {
     return <p className="session-message-text">{message.content.text}</p>;
   }
   return <JsonFallback value={message.content} />;
+}
+
+const FEEDBACK_DECISION_LABELS: Record<FeedbackDecision["status"], string> = {
+  adopted: "採用 AI 建議",
+  revised: "自己修正",
+  kept: "保留原樣",
+};
+
+function ResourceLog({ data }: { data: Record<string, unknown> }) {
+  return data.none === true
+    ? <p>學生表示沒有查閱其他資料。</p>
+    : <ul>{stringArray(data.entries).map((entry) => <li key={entry}>{entry}</li>)}</ul>;
+}
+
+/** Every AI suggestion, what the student decided and why. */
+function DecisionReasons({
+  artifact,
+  allArtifacts,
+}: {
+  artifact: AdminLearningRecordArtifact;
+  allArtifacts: AdminLearningRecordArtifact[];
+}) {
+  const reasons = (artifact.data.reasons ?? {}) as Record<string, string>;
+  const decisions = (artifact.data.feedbackDecisions ?? []) as FeedbackDecision[];
+  if (!Object.keys(reasons).length && !decisions.length) return null;
+  // The generated map this review belongs to: the latest one made before it.
+  const generated = allArtifacts
+    .filter((item) => item.type === "generated_concept_map" && item.createdAt <= artifact.createdAt)
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+  const map = conceptMapSchema.safeParse(generated?.data);
+  if (!map.success) return null;
+  const feedback = parseMapFeedback(generated.data.feedback);
+  const rejected = new Set(stringArray(artifact.data.rejectedIds));
+  const label = (id: string) => map.data.nodes.find((node) => node.id === id)?.labelEn ?? id;
+  const target = (id: string) => {
+    const edge = map.data.edges.find((item) => item.id === id);
+    return edge ? `${label(edge.from)} — ${edge.relationEn} → ${label(edge.to)}` : label(id);
+  };
+  const rows = [
+    ...feedback.map((item) => {
+      const decision = decisions.find((entry) => entry.id === item.id);
+      return {
+        id: item.id,
+        kind: FEEDBACK_KIND_LABELS[item.kind],
+        text: target(item.targetId),
+        decision: decision
+          ? `${FEEDBACK_DECISION_LABELS[decision.status]}${decision.labelEn ? `：${decision.labelEn}` : ""}`
+          : "—",
+      };
+    }),
+    ...map.data.nodes.filter((node) => node.source === "ai").map((node) => ({
+      id: node.id,
+      kind: "AI 新增",
+      text: node.labelEn,
+      decision: rejected.has(node.id) ? "移除" : "保留",
+    })),
+  ];
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <caption>學生對 AI 建議的決定與理由</caption>
+        <thead><tr><th>類型</th><th>內容</th><th>決定</th><th>理由</th></tr></thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id}><td>{row.kind}</td><td>{row.text}</td><td>{row.decision}</td><td>{reasons[row.id] ?? "—"}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TeacherReviewArtifact({
+  data,
+  allArtifacts,
+}: {
+  data: Record<string, unknown>;
+  allArtifacts: AdminLearningRecordArtifact[];
+}) {
+  const review = teacherReviewSchema.safeParse(data);
+  if (!review.success) return <JsonFallback value={data} />;
+  const source = allArtifacts.find((item) => item.id === review.data.sourceArtifactId);
+  const map = conceptMapSchema.safeParse(source?.data.accepted);
+  const text = (id: string) => {
+    if (!map.success) return id;
+    const label = (nodeId: string) => map.data.nodes.find((node) => node.id === nodeId)?.labelEn ?? nodeId;
+    const edge = map.data.edges.find((item) => item.id === id);
+    return edge ? `${label(edge.from)} — ${edge.relationEn} → ${label(edge.to)}` : label(id);
+  };
+  return (
+    <div>
+      {review.data.note ? <p>{review.data.note}</p> : null}
+      <ul>
+        {review.data.items.map((item) => (
+          <li key={item.id}>
+            <strong>{VERDICTS[item.verdict]}</strong> · {text(item.id)}
+            {item.correctionEn ? `，改成：${item.correctionEn}${item.correctionZh ? ` · ${item.correctionZh}` : ""}` : ""}
+            {item.note ? `（${item.note}）` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function MessageCard({
@@ -293,6 +403,8 @@ function artifactTitle(type: string): string {
       generated_concept_map: "AI 擴充概念圖",
       ai_concept_map: "AI 概念圖",
       concept_decisions: "概念審核結果",
+      resource_log: "查閱資料紀錄",
+      teacher_review: "教師知識核驗",
       sentences: "學生句子",
       sentence_scaffold: "句子鷹架",
       speaking_outline: "Macro／Micro 講述架構",
@@ -328,6 +440,8 @@ function ArtifactBody({
   }
   if (artifact.type === "speaking_progress") return <p>段落：{String(artifact.data.sectionTitle ?? artifact.data.sectionId)} · {artifact.data.mode === "single" ? "單層概念圖" : "Macro／Micro 雙層圖"} · {artifact.data.hintsVisible ? "已顯示英文提示" : "未顯示英文提示"}</p>;
   if (artifact.type === "posttest_reference_progress") return <p>錄音參考圖：{String(artifact.data.sectionTitle ?? "完整概念圖")} · {artifact.data.mode === "single" ? "單層概念圖" : "Macro／Micro 雙層圖"} · 無句首與示範句</p>;
+  if (artifact.type === "resource_log") return <ResourceLog data={artifact.data} />;
+  if (artifact.type === "teacher_review") return <TeacherReviewArtifact data={artifact.data} allArtifacts={allArtifacts} />;
   if (artifact.type === "audio") return <AudioArtifact artifact={artifact} />;
   if (artifact.type === "transcript") {
     return <TranscriptArtifact data={artifact.data} />;
@@ -363,7 +477,14 @@ function ArtifactBody({
     const parsed = conceptMapSchema.safeParse(source);
     if (parsed.success) {
       return (
-        <ConceptMapCard map={parsed.data} title={artifactTitle(artifact.type)} />
+        <>
+          <ConceptMapCard
+            map={parsed.data}
+            title={artifact.data.origin === "student_integration" ? "學生整合圖的數位版（只轉錄）" : artifactTitle(artifact.type)}
+            feedback={parseMapFeedback(artifact.data.feedback)}
+          />
+          {artifact.type === "concept_decisions" ? <DecisionReasons artifact={artifact} allArtifacts={allArtifacts} /> : null}
+        </>
       );
     }
   }
@@ -427,7 +548,7 @@ function FullArtifactCard({
     >
       <header>
         <div>
-          <h4>{artifactTitle(artifact.type)}</h4>
+          <h4>{artifact.data.origin === "student_integration" ? "學生整合圖的數位版" : artifactTitle(artifact.type)}</h4>
           <small>{formatDate(artifact.createdAt)}</small>
         </div>
         <div className="artifact-status-list">
@@ -455,13 +576,22 @@ function SessionMetadata({ session }: { session: AdminSessionMeta }) {
         <span>學生標籤</span>
         <strong>{session.studentLabel ?? "未命名"}</strong>
       </div>
+      {session.group ? (
+        <div>
+          <span>組別</span>
+          <strong>{session.group}</strong>
+        </div>
+      ) : null}
       <div>
         <span>任務</span>
-        <strong>{session.taskTitle}</strong>
+        <strong>
+          {session.taskTitle}{" "}
+          {session.testMode ? <span className="tag warning">測試</span> : null}
+        </strong>
       </div>
       <div>
         <span>目前階段</span>
-        <strong>{STAGES.find((stage) => stage.id === session.currentStage)?.title ?? session.currentStage}</strong>
+        <strong>{(session.stages ?? STAGES).find((stage) => stage.id === session.currentStage)?.title ?? session.currentStage}</strong>
       </div>
       <div>
         <span>狀態</span>
@@ -583,7 +713,7 @@ export function ReadonlyStudentSession({
     : view.artifacts;
 
   return (
-    <div className="session-preview-content student-mode">
+    <div className="session-preview-content student-mode" data-marking={session.group ? "sources" : undefined}>
       <SessionMetadata session={session} />
       <div className="info-banner session-readonly-banner">
         <ShieldCheck size={16} />
@@ -659,7 +789,7 @@ export function FullSessionLearningRecord({
   const allArtifacts = record.stages.flatMap((stage) => stage.artifacts);
 
   return (
-    <div className="session-preview-content full-mode">
+    <div className="session-preview-content full-mode" data-marking={record.session.group ? "sources" : undefined}>
       <header className="learning-record-title">
         <p className="eyebrow">AI3L Speaking Lab</p>
         <h1>Session 完整學習歷程</h1>

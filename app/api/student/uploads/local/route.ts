@@ -8,7 +8,7 @@ import { localStorageEnabled, put } from "@/lib/storage/blob-store";
 
 const payloadSchema = z.object({
   kind: z.enum(["image", "audio"]),
-  stage: z.enum(["pretest", "visualization", "self_concept_map", "sentence_scaffold", "posttest"]),
+  stage: z.enum(["pretest", "visualization", "self_concept_map", "ai_concept_map", "sentence_scaffold", "posttest"]),
   pathname: z.string().min(1).max(1024),
 });
 
@@ -40,8 +40,8 @@ export async function POST(request: Request) {
     if (session.currentStage !== payload.stage) throw new ApiError(409, "STAGE_LOCKED", "此階段目前不可上傳檔案。");
     const prefix = `student/${claims.sessionId}/${payload.stage}/`;
     if (!payload.pathname.startsWith(prefix) || payload.pathname.slice(prefix.length).includes("/")) throw new ApiError(400, "INVALID_PATH", "上傳路徑無效。");
-    const imageStage = ["visualization", "self_concept_map"].includes(payload.stage);
-    if ((payload.kind === "image") !== imageStage) throw new ApiError(400, "INVALID_UPLOAD", "此階段不接受這種檔案。");
+    const imageStage = session.imageStage;
+    if (payload.stage === "ai_concept_map" && !imageStage || (payload.kind === "image") !== imageStage) throw new ApiError(400, "INVALID_UPLOAD", "此階段不接受這種檔案。");
     const file = form.get("file");
     if (!(file instanceof File)) throw new ApiError(400, "FILE_REQUIRED", "請選擇檔案。");
     const mime = normalizeAudioMimeType(file.type);

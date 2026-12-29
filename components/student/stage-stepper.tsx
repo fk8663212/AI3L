@@ -9,9 +9,9 @@ type StepperStage = {
 };
 
 /**
- * The seven-stage progress shown in the app bar. On wide screens: done
+ * The stage progress (seven, or fewer for some groups) shown in the app bar. On wide screens: done
  * stages as check dots, the current one as a labelled pill. On narrow
- * screens it collapses to seven segments (CSS), so it never squeezes the
+ * screens it collapses to one segment per stage (CSS), so it never squeezes the
  * task area.
  */
 export function StageStepper({ stages }: { stages: StepperStage[] }) {

@@ -17,6 +17,7 @@ const payloadSchema = z.object({
     "pretest",
     "visualization",
     "self_concept_map",
+    "ai_concept_map",
     "sentence_scaffold",
     "posttest",
   ]),
@@ -65,17 +66,15 @@ export async function POST(request: Request) {
     if (!body.payload.pathname.startsWith(expectedPrefix)) {
       throw new ApiError(400, "INVALID_PATH", "上傳路徑無效。");
     }
-    const imageStage =
-      payload.stage === "visualization" ||
-      payload.stage === "self_concept_map";
+    const imageStage = session.imageStage;
     if (payload.kind === "image" && !imageStage) {
       throw new ApiError(
         400,
         "INVALID_UPLOAD",
-        "圖片只能在手繪情境或手繪概念圖階段上傳。",
+        "此階段不接受圖片。",
       );
     }
-    if (payload.kind === "audio" && imageStage) {
+    if (payload.kind === "audio" && (imageStage || payload.stage === "ai_concept_map")) {
       throw new ApiError(400, "INVALID_UPLOAD", "此階段不接受錄音。");
     }
 

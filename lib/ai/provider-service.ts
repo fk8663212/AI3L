@@ -14,10 +14,20 @@ import {
   conceptMapSchema,
   generatedConceptMapSchema,
   enrichedConceptMapGenerationSchema,
+  enrichedMapGenerationSchema,
   imageAnalysisGenerationSchema,
+  mapTranscriptionSchema,
+  NODE_CATEGORIES,
   sentenceScaffoldSchema,
 } from "@/lib/ai/schemas";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
+import {
+  MAP_TRANSCRIPTION_PROMPT,
+  MAP_TRANSCRIPTION_SYSTEM_PROMPT,
+  promptConfigForLearner,
+} from "@/lib/ai/experiment-prompts";
+import { studentFlow, type LearnerLevel } from "@/lib/domain/experiment";
+import { mapFeedbackSchema, parseMapFeedback, usableFeedback } from "@/lib/domain/map-feedback";
 import {
   generateStructured,
   type AIProviderName,
@@ -42,6 +52,13 @@ import {
   saveMessage,
   type DbTransaction,
 } from "@/lib/services/session-service";
+
+/** Refuses AI support that the student's group is not supposed to get. */
+export function assertAIAllowed(allowed: boolean) {
+  if (!allowed) {
+    throw new ApiError(403, "AI_NOT_IN_CONDITION", "這個任務的此階段由你自己完成，不提供 AI 協助。");
+  }
+}
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value)
@@ -68,6 +85,28 @@ function withoutLayout(map: unknown): unknown {
           return rest;
         })
       : [],
+  };
+}
+
+/** The student's own map as data: everything on it is the student's. */
+function transcribedConceptMap(
+  raw: z.infer<typeof mapTranscriptionSchema>,
+  learnerLevel: LearnerLevel,
+) {
+  const ids = new Set(raw.nodes.map((node) => node.id));
+  const edgeIds = new Set<string>();
+  const category = learnerLevel === "university" ? ("concept" as const) : ("object" as const);
+  if (ids.size !== raw.nodes.length) throw new Error("Transcription returned duplicate node ids.");
+  return {
+    nodes: raw.nodes.map((node) => ({ ...node, category, source: "student" as const })),
+    edges: raw.edges
+      .filter((edge) => {
+        if (!ids.has(edge.from) || !ids.has(edge.to) || edgeIds.has(edge.id)) return false;
+        edgeIds.add(edge.id);
+        return true;
+      })
+      .map((edge) => ({ ...edge, source: "student" as const })),
+    origin: "student_integration",
   };
 }
 
@@ -198,8 +237,22 @@ export async function runStageAI(
 ) {
   const db = getDb();
   const context = await taskAIContext(sessionId);
-  const promptConfig = normalizeTaskConfig(context.task.config).promptConfig;
+  const flow = studentFlow(context.task.config, context.session.groupId);
+  const learnerLevel = flow.learnerLevel;
+  const promptConfig = promptConfigForLearner(
+    normalizeTaskConfig(context.task.config).promptConfig,
+    learnerLevel,
+  );
   const speakingTemplate = context.task.config.speakingTemplate;
+  // Without AI expansion, stage 5 only digitises the student's own new map.
+  const transcribing = stage === "ai_concept_map" && !flow.modules.aiExpansion;
+  assertAIAllowed(
+    stage === "image_analysis"
+      ? flow.stageIds.includes("image_analysis")
+      : stage === "sentence_scaffold"
+        ? flow.modules.aiLanguage
+        : true,
+  );
   const isBackground =
     stage !== "sentence_scaffold" && options?.trigger === "background";
   const allowedCurrentStages: StageId[] =
@@ -249,11 +302,24 @@ export async function runStageAI(
           ? (labels.data.labels as string[])
           : [],
         speakingTemplate,
+        learnerLevel,
       },
       promptConfig.imageAnalysisTemplate,
     );
     binary = await privateBlobBytes(image.storageLocator);
     sourceImageArtifactId = image.id;
+  } else if (transcribing) {
+    const integrated = artifactRows.find(
+      (row) => row.stageId === "ai_concept_map" && row.type === "image",
+    );
+    if (!integrated?.storageLocator) {
+      throw new ApiError(409, "CONCEPT_MAP_IMAGE_REQUIRED", "請先上傳查閱資料後整合的概念圖。");
+    }
+    schemaName = "concept_map_transcription";
+    schema = mapTranscriptionSchema;
+    prompt = MAP_TRANSCRIPTION_PROMPT;
+    binary = await privateBlobBytes(integrated.storageLocator);
+    sourceImageArtifactId = integrated.id;
   } else if (stage === "ai_concept_map") {
     const selfMapImage = artifactRows.find(
       (row) => row.stageId === "self_concept_map" && row.type === "image",
@@ -271,7 +337,12 @@ export async function runStageAI(
       );
     }
     schemaName = "concept_map";
-    schema = enrichedConceptMapGenerationSchema;
+    const mapSchema = learnerLevel === "university"
+      ? enrichedMapGenerationSchema(NODE_CATEGORIES)
+      : enrichedConceptMapGenerationSchema;
+    schema = flow.modules.aiErrorCheck
+      ? mapSchema.safeExtend({ feedback: z.array(mapFeedbackSchema) })
+      : mapSchema;
     prompt = conceptExpansionPrompt(
       {
         taskTitle: context.task.title,
@@ -283,6 +354,8 @@ export async function runStageAI(
         },
         acceptedVocabulary: vocabulary?.data.accepted ?? [],
         speakingTemplate,
+        learnerLevel,
+        errorCheck: flow.modules.aiErrorCheck,
       },
       promptConfig.conceptExpansionTemplate,
     );
@@ -336,6 +409,7 @@ export async function runStageAI(
           ...(Array.isArray(outlineArtifact?.data.informationGaps) ? { informationGaps: outlineArtifact.data.informationGaps } : {}),
         } : undefined,
         speakingTemplate,
+        learnerLevel,
       },
       promptConfig.sentenceScaffoldTemplate,
     );
@@ -363,7 +437,7 @@ export async function runStageAI(
       modelId: context.task.modelId,
       schemaName,
       schema,
-      system: promptConfig.baseSystemPrompt,
+      system: transcribing ? MAP_TRANSCRIPTION_SYSTEM_PROMPT : promptConfig.baseSystemPrompt,
       prompt,
       binary,
       normalize:
@@ -384,9 +458,16 @@ export async function runStageAI(
     if (stage === "sentence_scaffold" && speakingOutlineId) {
       result.value = { ...(result.value as Record<string, unknown>), speakingOutlineId, ...(speakingTemplate ? { speakingTemplate } : {}) };
     }
-    if (stage === "ai_concept_map") {
+    if (transcribing) {
+      result.value = transcribedConceptMap(mapTranscriptionSchema.parse(result.value), learnerLevel);
+    } else if (stage === "ai_concept_map") {
+      const map = unconfirmedEnrichmentMap(generatedConceptMapSchema.parse(result.value));
+      const feedback = flow.modules.aiErrorCheck
+        ? usableFeedback(map, parseMapFeedback((result.value as { feedback?: unknown }).feedback))
+        : null;
       result.value = {
-        ...unconfirmedEnrichmentMap(generatedConceptMapSchema.parse(result.value)),
+        ...map,
+        ...(feedback ? { feedback } : {}),
         enrichmentPolicy: CONCEPT_ENRICHMENT_POLICY,
         enrichmentContext: { taskTitle: context.task.title, activityDescription: context.task.description },
       };
@@ -428,15 +509,20 @@ export async function runStageAI(
       );
     } else if (stage === "ai_concept_map") {
       // A regenerated map invalidates any review of the previous one.
-      const generated = generatedConceptMapSchema.parse(result.value);
+      const generated = conceptMapSchema.parse(result.value);
+      const feedback = parseMapFeedback((result.value as { feedback?: unknown }).feedback);
       writes.push({
         sessionId,
         stageId: stage,
         type: "concept_decisions",
         data: {
-          pending: [...generated.nodes, ...generated.edges]
-            .filter((item) => item.source === "ai")
-            .map((item) => item.id),
+          // A transcription is one item to check; AI suggestions are one each.
+          pending: transcribing
+            ? ["transcription"]
+            : [
+                ...[...generated.nodes, ...generated.edges].filter((item) => item.source === "ai"),
+                ...feedback,
+              ].map((item) => item.id),
           accepted: { nodes: [], edges: [] },
           rejectedIds: [],
         },
@@ -599,6 +685,22 @@ async function invalidateImageAnalysisArtifacts(sessionId: string) {
       // Superseded analysis remains hidden even if Blob cleanup must be retried.
     }
   }
+}
+
+/** A deleted integrated map takes its digital copy and review with it. */
+export async function invalidateIntegratedMap(sessionId: string) {
+  const now = new Date();
+  await getDb()
+    .update(artifacts)
+    .set({ supersededAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(artifacts.sessionId, sessionId),
+        eq(artifacts.stageId, "ai_concept_map"),
+        inArray(artifacts.type, ["generated_concept_map", "concept_decisions", "speaking_outline"]),
+        isNull(artifacts.supersededAt),
+      ),
+    );
 }
 
 /**

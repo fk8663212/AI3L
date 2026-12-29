@@ -11,6 +11,7 @@ import {
   assertSameOrigin,
 } from "@/lib/security/request";
 import { getStudentClaims } from "@/lib/security/session";
+import { imageUploadStage } from "@/lib/domain/experiment";
 import { analyzeRecording } from "@/lib/ai/voice-service";
 import { voiceActivitySchema } from "@/lib/domain/voice-activity";
 import {
@@ -37,6 +38,7 @@ const bodySchema = z.object({
     "pretest",
     "visualization",
     "self_concept_map",
+    "ai_concept_map",
     "sentence_scaffold",
     "posttest",
   ]),
@@ -64,12 +66,11 @@ export async function POST(request: Request) {
     if (view.session.currentStage !== body.stage) {
       throw new ApiError(409, "STAGE_LOCKED", "此階段目前不可完成上傳。");
     }
-    const imageStage =
-      body.stage === "visualization" || body.stage === "self_concept_map";
+    const imageStage = imageUploadStage(view.flow, body.stage);
     if (body.kind === "image" && !imageStage) {
       throw new ApiError(400, "INVALID_UPLOAD", "此階段不接受圖片。");
     }
-    if (body.kind === "audio" && imageStage) {
+    if (body.kind === "audio" && (imageStage || body.stage === "ai_concept_map")) {
       throw new ApiError(400, "INVALID_UPLOAD", "此階段不接受錄音。");
     }
 

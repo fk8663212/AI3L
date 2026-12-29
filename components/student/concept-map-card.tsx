@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
 import type { ConceptMap } from "@/lib/ai/schemas";
+import { hasOwnChinese } from "@/lib/domain/bilingual";
+import { FEEDBACK_KIND_LABELS, type MapFeedback } from "@/lib/domain/map-feedback";
 
 export type PositionedNode = ConceptMap["nodes"][number] & {
   x: number;
@@ -101,9 +103,11 @@ export function ConceptMapCanvas({
 export function ConceptEdgeLayer({
   nodes,
   edges,
+  feedback = [],
 }: {
   nodes: PositionedNode[];
   edges: ConceptMap["edges"];
+  feedback?: readonly MapFeedback[];
 }) {
   const markerId = `concept-arrow-${useId()}`.replace(/[^a-zA-Z0-9_-]/g, "");
   const positionById = new Map(nodes.map((node) => [node.id, node]));
@@ -136,7 +140,7 @@ export function ConceptEdgeLayer({
         const to = positionById.get(edge.to);
         if (!from || !to) return null;
         return (
-          <g className={edge.source === "ai" ? "ai" : "student"} key={edge.id}>
+          <g className={`${edge.source === "ai" ? "ai" : "student"} ${feedback.find((item) => item.targetId === edge.id)?.kind ?? ""}`} key={edge.id}>
             <line
               x1={from.x}
               y1={from.y}
@@ -157,10 +161,14 @@ export function ConceptEdgeLayer({
 export function ConceptMapCard({
   map,
   title = "概念圖",
+  feedback = [],
 }: {
   map: ConceptMap;
   title?: string;
+  /** AI remarks still attached to the student's own items (red and yellow). */
+  feedback?: readonly MapFeedback[];
 }) {
+  const remark = (id: string) => feedback.find((item) => item.targetId === id);
   const nodes = positionedNodes(map);
   const graphRef = useRef<HTMLDivElement>(null);
   const layoutKey = nodes
@@ -201,20 +209,21 @@ export function ConceptMapCard({
           tabIndex={nodes.length > 2 ? 0 : undefined}
         >
           <ConceptMapCanvas nodeCount={nodes.length}>
-            <ConceptEdgeLayer nodes={nodes} edges={map.edges} />
+            <ConceptEdgeLayer nodes={nodes} edges={map.edges} feedback={feedback} />
 
             {nodes.map((node) => (
               <div
-                className={`concept-node ${node.source === "ai" ? "ai" : "student"}`}
+                className={`concept-node ${node.source === "ai" ? "ai" : "student"} ${remark(node.id)?.kind ?? ""}`}
                 data-category={node.category}
                 key={node.id}
                 style={{ left: `${node.x}%`, top: `${node.y}%` }}
               >
                 <strong>{node.labelEn}</strong>
-                <small>{node.labelZh}</small>
+                {hasOwnChinese(node.labelEn, node.labelZh) ? <small>{node.labelZh}</small> : null}
                 {node.source === "ai" ? <em>{node.enrichment
                   ? node.enrichment.confirmedByStudent ? "AI 補述・學生保留" : "AI 補述・待確認"
                   : "AI 新增"}</em> : null}
+                {remark(node.id) ? <em>{FEEDBACK_KIND_LABELS[remark(node.id)!.kind]}</em> : null}
               </div>
             ))}
           </ConceptMapCanvas>
@@ -222,16 +231,22 @@ export function ConceptMapCard({
 
         <div className="concept-map-legend">
           <span className="student">學生原有概念</span>
-          <span className="ai">AI 擴充概念／關係</span>
+          {[...map.nodes, ...map.edges].some((item) => item.source === "ai")
+            ? <span className="ai">AI 擴充概念／關係</span>
+            : null}
+          {(["possible_error", "needs_clarification"] as const)
+            .filter((kind) => feedback.some((item) => item.kind === kind))
+            .map((kind) => <span className={kind} key={kind}>{FEEDBACK_KIND_LABELS[kind]}</span>)}
         </div>
         <div className="edge-list">
           {map.edges.map((edge) => {
             const from = map.nodes.find((node) => node.id === edge.from);
             const to = map.nodes.find((node) => node.id === edge.to);
             return (
-              <div className={edge.source} key={edge.id}>
+              <div className={`${edge.source} ${remark(edge.id)?.kind ?? ""}`} key={edge.id}>
                 {from?.labelEn ?? edge.from}{" "}
                 <strong>— {edge.relationEn} →</strong> {to?.labelEn ?? edge.to}
+                {remark(edge.id) ? `（${FEEDBACK_KIND_LABELS[remark(edge.id)!.kind]}）` : ""}
               </div>
             );
           })}

@@ -7,8 +7,10 @@ import {
   MEASURES,
   type MeasureSummary,
   type PrePostRow,
+  type summarizeByGroup,
 } from "@/lib/domain/pre-post-report";
 import { STAGES } from "@/lib/domain/stages";
+import { testLabel } from "@/lib/domain/default-task";
 import type { adminOverview } from "@/lib/services/admin-service";
 import type { RecordingAnalysisIssue } from "@/lib/services/recording-service";
 import type { RetentionExpiredSession } from "@/lib/services/participant-data-service";
@@ -213,6 +215,7 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
   const report = useAdminData<{
     rows: PrePostRow[];
     summary: Record<(typeof MEASURES)[number], MeasureSummary>;
+    groups?: ReturnType<typeof summarizeByGroup>;
   }>(taskId ? `/api/admin/report?taskId=${taskId}` : null);
 
   return (
@@ -233,7 +236,7 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
           >
             {tasks.map((task) => (
               <option key={task.id} value={task.id}>
-                {task.title} · v{task.version}
+                {testLabel(task.config)}{task.title} · v{task.version}
               </option>
             ))}
           </select>
@@ -246,6 +249,9 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
         </div>
       </div>
       {report.error ? <div className="error-banner">{report.error}</div> : null}
+      {tasks.find((task) => task.id === taskId)?.config.testMode ? (
+        <div className="info-banner">這是測試模式的任務，錄音可能從缺，請勿當成研究資料。</div>
+      ) : null}
       {!tasks.length ? <p style={{ margin: 0 }}>尚無已發布的任務。</p> : null}
       {report.data ? (
         <>
@@ -276,6 +282,37 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
               </tbody>
             </table>
           </div>
+          {report.data.groups?.length ? (
+            <div className="table-wrap">
+              <table className="table">
+                <caption>兩組比較</caption>
+                <thead>
+                  <tr>
+                    <th>指標</th>
+                    <th>組別</th>
+                    <th>配對人數</th>
+                    <th>前測平均</th>
+                    <th>後測平均</th>
+                    <th>平均變化</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {MEASURES.flatMap((measure) =>
+                    report.data!.groups!.map(({ group, summary }) => (
+                      <tr key={`${measure}-${group}`}>
+                        <td>{MEASURE_LABELS[measure]}</td>
+                        <td>{group}</td>
+                        <td>{summary[measure].pairs}</td>
+                        <td>{formatNumber(summary[measure].preMean)}</td>
+                        <td>{formatNumber(summary[measure].postMean)}</td>
+                        <td>{formatNumber(summary[measure].meanChange)}</td>
+                      </tr>
+                    )),
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
           <details>
             <summary>每位學生（{report.data.rows.length} 位）</summary>
             <div className="table-wrap">
@@ -283,6 +320,7 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
                 <thead>
                   <tr>
                     <th>學生標籤</th>
+                    <th>組別</th>
                     <th>進度</th>
                     <th>前測語速</th>
                     <th>後測語速</th>
@@ -296,6 +334,7 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
                   {report.data.rows.map((row) => (
                     <tr key={row.sessionId}>
                       <td>{row.studentLabel ?? "未命名"}</td>
+                      <td>{row.group ?? "—"}</td>
                       <td>{row.completed ? "已完成" : stageTitle(row.currentStage)}</td>
                       <td>{formatNumber(row.pre.wordsPerMinute)}</td>
                       <td>{formatNumber(row.post.wordsPerMinute)}</td>

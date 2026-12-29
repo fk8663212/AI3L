@@ -22,7 +22,12 @@ import {
   resolveConceptReview,
   resolveVocabularyReview,
 } from "@/lib/domain/review-decisions";
-import { STAGE_IDS } from "@/lib/domain/stages";
+import {
+  applyFeedbackDecisions,
+  feedbackDecisionSchema,
+  parseMapFeedback,
+} from "@/lib/domain/map-feedback";
+import { nextStage, STAGE_IDS } from "@/lib/domain/stages";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import {
   apiErrorResponse,
@@ -102,6 +107,14 @@ const bodySchema = z.discriminatedUnion("action", [
     rejectedIds: z.array(z.string()).max(100),
     confirmedEnrichmentIds: z.array(z.string()).max(150).optional(),
     sourceArtifactId: z.string().uuid().optional(),
+    feedbackDecisions: z.array(feedbackDecisionSchema).max(20).optional(),
+    reasons: z.record(z.string().max(64), z.string().trim().max(200)).optional(),
+  }),
+  z.object({
+    action: z.literal("save_resource_log"),
+    entries: z.array(z.string().trim().min(2).max(300)).max(20),
+    /** The student states that they looked nothing up. */
+    none: z.boolean().default(false),
   }),
   z.object({
     action: z.literal("save_concept_map"),
@@ -259,21 +272,38 @@ export async function POST(request: Request) {
               "請先產生 AI 概念圖建議後再審核。",
             );
           }
+          const feedback = parseMapFeedback(generatedArtifact!.data.feedback);
+          if (view.flow.shared.decisionReasons) {
+            const needsReason = [...generated.data.nodes.filter(item => item.source === "ai"), ...feedback];
+            if (needsReason.some(item => !body.reasons?.[item.id])) {
+              throw new ApiError(400, "REASON_REQUIRED", "請為每個 AI 概念與疑誤標示選擇理由。");
+            }
+          }
           const hasEnrichment = [...generated.data.nodes, ...generated.data.edges].some(item => item.enrichment);
           if ((hasEnrichment || body.sourceArtifactId) && body.sourceArtifactId !== generatedArtifact!.id) {
             throw new ApiError(409, "CONCEPT_MAP_CHANGED", "概念圖建議已更新，請重新整理並確認目前這一版內容。");
           }
           let review: ReturnType<typeof resolveConceptReview>;
+          let feedbackDecisions: ReturnType<typeof applyFeedbackDecisions>["decisions"];
           try {
-            review = resolveConceptReview(generated.data, body.rejectedIds, body.confirmedEnrichmentIds);
+            const checked = applyFeedbackDecisions(generated.data, feedback, body.feedbackDecisions ?? []);
+            feedbackDecisions = checked.decisions;
+            review = resolveConceptReview(checked.map, body.rejectedIds, body.confirmedEnrichmentIds);
           } catch (error) {
             asReviewError(error);
           }
+          const reviewable = new Set([...generated.data.nodes, ...generated.data.edges, ...feedback].map(item => item.id));
+          const experimentRecord = {
+            ...(feedback.length ? { feedbackDecisions } : {}),
+            ...(view.flow.shared.decisionReasons && body.reasons
+              ? { reasons: Object.fromEntries(Object.entries(body.reasons).filter(([id, reason]) => reason && reviewable.has(id))) }
+              : {}),
+          };
           await replaceArtifactsAtomically([{
             sessionId: claims.sessionId,
             stageId: "ai_concept_map",
             type: "concept_decisions",
-            data: { ...review, ...(hasEnrichment ? { sourceArtifactId: generatedArtifact!.id } : {}) },
+            data: { ...review, ...experimentRecord, ...(hasEnrichment ? { sourceArtifactId: generatedArtifact!.id } : {}) },
           }], { assertCurrent: async tx => {
             const outputs = await tx.query.artifacts.findMany({
               where: (row, { and, eq, inArray, isNull }) => and(eq(row.sessionId, claims.sessionId), eq(row.stageId, "ai_concept_map"), inArray(row.type, ["generated_concept_map", "ai_concept_map"]), isNull(row.supersededAt)),
@@ -290,12 +320,28 @@ export async function POST(request: Request) {
             content: {
               accepted: review.accepted,
               rejectedIds: review.rejectedIds,
+              ...experimentRecord,
               ...(review.confirmedEnrichmentIds ? { confirmedEnrichmentIds: review.confirmedEnrichmentIds } : {}),
               ...(hasEnrichment ? { sourceArtifactId: generatedArtifact!.id } : {}),
             },
           });
         }
         break;
+      case "save_resource_log": {
+        // A group working alone must have looked something up at this point.
+        const none = body.none && view.flow.modules.aiExpansion && !body.entries.length;
+        if (!view.flow.shared.resourceLog || (!body.entries.length && !none)) {
+          throw new ApiError(400, "RESOURCES_REQUIRED", "請至少寫下一項你查閱的資料。");
+        }
+        const data = { entries: body.entries, none };
+        await replaceArtifactData({
+          sessionId: claims.sessionId, stageId: "ai_concept_map", type: "resource_log", data,
+        });
+        await saveMessage({
+          sessionId: claims.sessionId, stageId: "ai_concept_map", role: "student", kind: "resource_log", content: data,
+        });
+        break;
+      }
       case "save_concept_map":
         if (view.session.currentStage !== "ai_concept_map") {
           throw new ApiError(409, "STAGE_LOCKED", "目前不是概念圖階段。");
@@ -411,14 +457,17 @@ export async function POST(request: Request) {
           throw new ApiError(409, "STAGE_LOCKED", "不能完成非目前階段。");
         }
         await completeCurrentStage(claims.sessionId, body.stateVersion);
-        if (body.stage === "visualization") {
+        if (body.stage === "visualization" && view.flow.stageIds.includes("image_analysis")) {
           // The drawing and its labels are final now: analyse them while the
           // student works on stage 3, so stage 4 only shows the result.
           const sessionId = claims.sessionId;
           after(() => precomputeImageAnalysis({ sessionId }));
-        } else if (body.stage === "image_analysis") {
-          // Same for stage 5: its inputs (the stage 3 drawing and the words
-          // just accepted) are final, so build the concept map now.
+        } else if (
+          view.flow.modules.aiExpansion &&
+          nextStage(body.stage, view.flow.stageIds) === "ai_concept_map"
+        ) {
+          // Same for the AI map: its inputs (the hand-drawn map and any
+          // accepted words) are final, so build the concept map now.
           const sessionId = claims.sessionId;
           after(() => precomputeConceptMap({ sessionId }));
         }

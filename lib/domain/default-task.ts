@@ -1,4 +1,5 @@
 import { POSTTEST_REFERENCE_INSTRUCTION, type StageId } from "@/lib/domain/stages";
+import { experimentSchema, learnerLevelSchema, type ExperimentConfig, type LearnerLevel } from "@/lib/domain/experiment";
 import type { SpeakingTemplate } from "@/lib/domain/speaking-templates";
 import {
   DEFAULT_TASK_PROMPT_CONFIG,
@@ -15,6 +16,11 @@ export type TaskStageConfig = {
 
 export type TaskConfig = {
   speakingTemplate?: SpeakingTemplate;
+  /** Two-group design; absent = every student takes the original stages. */
+  experiment?: ExperimentConfig;
+  learnerLevel?: LearnerLevel;
+  /** For trying out the flow: recordings are optional. Never for real data. */
+  testMode?: boolean;
   locale: "zh-TW";
   targetLanguage: "en";
   consentText: string;
@@ -22,6 +28,9 @@ export type TaskConfig = {
   stageConfig: Record<StageId, TaskStageConfig>;
   promptConfig: TaskPromptConfig;
 };
+
+/** Goes before a task's title wherever only plain text fits. */
+export const testLabel = (config: Pick<TaskConfig, "testMode">) => (config.testMode ? "【測試】" : "");
 
 const LEGACY_TYPED_SELF_CONCEPT_INSTRUCTION =
   "先不用 AI，整理至少三個概念，並寫出至少兩個概念之間的英文關係。";
@@ -36,7 +45,7 @@ export const DEFAULT_TASK_CONFIG: TaskConfig = {
   stageConfig: {
     pretest: {
       instruction:
-        "請用英文描述你在大稻埕年貨市場看到或經歷的事情。先說出目前想得到的內容，不需要擔心文法。",
+        "請用英文描述本次任務中你觀察到的場景與經驗。先說你目前想得到的內容，不需要擔心文法。",
       minimumRecordingSeconds: 30,
       maximumRecordingSeconds: 120,
     },
@@ -85,7 +94,12 @@ export function normalizeTaskConfig(
     LEGACY_TYPED_CONCEPT_EXPANSION_PROMPT_TEMPLATE
       ? DEFAULT_TASK_PROMPT_CONFIG.conceptExpansionTemplate
       : sourcePrompts?.conceptExpansionTemplate;
+  const learnerLevel = learnerLevelSchema.safeParse(config?.learnerLevel);
   return {
+    // A damaged design must fail loudly, not silently drop the groups.
+    ...(config?.experiment ? { experiment: experimentSchema.parse(config.experiment) } : {}),
+    ...(learnerLevel.success ? { learnerLevel: learnerLevel.data } : {}),
+    ...(config?.testMode === true ? { testMode: true } : {}),
     ...(config?.speakingTemplate ? { speakingTemplate: config.speakingTemplate } : {}),
     locale: config?.locale ?? DEFAULT_TASK_CONFIG.locale,
     targetLanguage:
@@ -143,5 +157,15 @@ export const DEFAULT_TASK = {
     "以手繪、概念圖與 AI 鷹架，將大稻埕年貨市場經驗轉化為可表達的英語敘事。",
   provider: "google" as const,
   modelId: "gemini-3.6-flash",
-  config: DEFAULT_TASK_CONFIG,
+  config: {
+    ...DEFAULT_TASK_CONFIG,
+    stageConfig: {
+      ...DEFAULT_TASK_CONFIG.stageConfig,
+      pretest: {
+        ...DEFAULT_TASK_CONFIG.stageConfig.pretest,
+        instruction:
+          "請用英文描述你在大稻埕年貨市場看到或經歷的事情。先說出目前想得到的內容，不需要擔心文法。",
+      },
+    },
+  } satisfies TaskConfig,
 };

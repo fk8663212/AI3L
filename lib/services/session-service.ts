@@ -16,16 +16,23 @@ import {
 import {
   evaluateStageGate,
   nextStage,
-  STAGES,
   type GateEvidence,
   type StageId,
 } from "@/lib/domain/stages";
+import {
+  flowInstruction,
+  flowStages,
+  imageUploadStage,
+  studentFlow,
+  type StudentFlow,
+} from "@/lib/domain/experiment";
 import {
   normalizeTaskConfig,
   type TaskConfig,
 } from "@/lib/domain/default-task";
 import { withRecordingAnalysisStatus } from "@/lib/domain/recordings";
 import { POSTTEST_REFERENCE_POLICY, posttestInstructionForReference, posttestReferenceFromArtifacts, type PosttestReference } from "@/lib/domain/posttest-reference";
+import { instructionsForLevel } from "@/lib/domain/learner-instructions";
 import { ApiError } from "@/lib/security/request";
 
 export type ArtifactView = {
@@ -65,8 +72,11 @@ export type SessionView = {
     shortLabel: string;
     title: string;
     description: string;
+    aiEnabled: boolean;
     status: "locked" | "active" | "completed";
   }>;
+  /** What this student's condition includes. Never names the group. */
+  flow: StudentFlow;
   messages: Array<{
     id: string;
     stageId: StageId;
@@ -130,8 +140,11 @@ function latestArtifact(
 export function evidenceForStage(
   rows: ArtifactRow[],
   stage: StageId,
-  speakingTemplate?: SpeakingTemplate,
+  taskTemplate?: SpeakingTemplate,
+  flow?: StudentFlow,
 ): GateEvidence {
+  // The outline is AI language support, so a group without it needs none.
+  const speakingTemplate = flow && !flow.modules.aiLanguage ? undefined : taskTemplate;
   const stageRows = rows.filter(
     (row) => row.stageId === stage && row.supersededAt === null,
   );
@@ -158,7 +171,15 @@ export function evidenceForStage(
   const outlineReady = map.success && Boolean(validSpeakingOutline(outline?.data, map.data, speakingTemplate ?? null));
   const staleOutlineHints = stage === "sentence_scaffold" && outlineReady && scaffold?.data.speakingOutlineId !== outline?.id;
 
+  const resources = latestArtifact(rows, "ai_concept_map", "resource_log");
   return {
+    ...(flow ? {
+      selfIntegration: !flow.modules.aiExpansion,
+      resourceLogRequired: flow.shared.resourceLog,
+      resourceLogReady: Boolean(resources),
+      languageSupport: flow.modules.aiLanguage,
+      recordingOptional: flow.testMode,
+    } : {}),
     speakingOutlineRequired: Boolean(speakingTemplate),
     speakingOutlineReady: Boolean(outlineReady),
     audioCount: stageRows.filter(
@@ -218,12 +239,14 @@ export async function startStudentSession(codeHash: string) {
   });
   if (existing) return existing;
 
+  const firstStage = studentFlow(found.task.config, found.code.groupId).stageIds[0];
   const insertedRows = await db
     .insert(studentSessions)
     .values({
       taskId: found.task.id,
       accessCodeId: found.code.id,
-      currentStage: "pretest",
+      groupId: found.code.groupId,
+      currentStage: firstStage,
       stageStatus: "active",
     })
     .onConflictDoNothing({ target: studentSessions.accessCodeId })
@@ -240,7 +263,7 @@ export async function startStudentSession(codeHash: string) {
   if (insertedRows[0]) {
     await db.insert(stageAttempts).values({
       sessionId: session.id,
-      stageId: "pretest",
+      stageId: firstStage,
       attempt: 1,
       status: "active",
     });
@@ -273,8 +296,11 @@ export async function getSessionUploadAuthorization(sessionId: string) {
     .select({
       currentStage: studentSessions.currentStage,
       consentedAt: studentSessions.consentedAt,
+      groupId: studentSessions.groupId,
+      config: tasks.config,
     })
     .from(studentSessions)
+    .innerJoin(tasks, eq(studentSessions.taskId, tasks.id))
     .where(eq(studentSessions.id, sessionId))
     .limit(1);
   const session = rows[0];
@@ -284,7 +310,16 @@ export async function getSessionUploadAuthorization(sessionId: string) {
   return {
     currentStage: session.currentStage,
     consented: Boolean(session.consentedAt),
+    /** The current stage takes a photo (not a recording) in this condition. */
+    imageStage: imageUploadStage(studentFlow(session.config, session.groupId), session.currentStage),
   };
+}
+
+/** The map a student may see during the posttest, the same for both groups. */
+function posttestReferenceFor(rows: ArtifactRow[], template: SpeakingTemplate | undefined, flow: StudentFlow) {
+  return flow.shared.posttestMap
+    ? posttestReferenceFromArtifacts(rows, template, { sections: flow.posttestSections })
+    : null;
 }
 
 export async function getSessionView(
@@ -327,7 +362,10 @@ export async function getSessionView(
     }),
   ]);
 
-  const currentIndex = STAGES.findIndex(
+  const normalizedConfig = normalizeTaskConfig(found.task.config);
+  const flow = studentFlow(normalizedConfig, found.session.groupId);
+  const stages = flowStages(flow);
+  const currentIndex = stages.findIndex(
     (stage) => stage.id === found.session.currentStage,
   );
   const concealPriorStages =
@@ -337,16 +375,16 @@ export async function getSessionView(
   const visibleStageIds = new Set<StageId>(
     concealPriorStages
       ? [found.session.currentStage]
-      : STAGES.slice(0, currentIndex + 1).map((stage) => stage.id),
+      : stages.slice(0, currentIndex + 1).map((stage) => stage.id),
   );
   const evidence = evidenceForStage(
     artifactRows,
     found.session.currentStage,
     found.task.config.speakingTemplate,
+    flow,
   );
-  const normalizedConfig = normalizeTaskConfig(found.task.config);
   const posttestReference = concealPriorStages && found.session.consentedAt
-    ? posttestReferenceFromArtifacts(artifactRows, normalizedConfig.speakingTemplate)
+    ? posttestReferenceFor(artifactRows, normalizedConfig.speakingTemplate, flow)
     : null;
   const backgroundStatus = (stage: BackgroundAIStage) =>
     aiRunStatusOf(
@@ -358,8 +396,24 @@ export async function getSessionView(
           row.supersededAt === null,
       ),
     );
+  const levelStageConfig = flow.learnerLevel === "university"
+    ? instructionsForLevel(normalizedConfig.stageConfig, "university")
+    : normalizedConfig.stageConfig;
+  const singleMap = Boolean(posttestReference && !posttestReference.outline);
+  const stageConfig = Object.fromEntries(
+    Object.entries(levelStageConfig).map(([id, config]) => {
+      const instruction = id === "posttest" && posttestReference
+        ? posttestInstructionForReference(config.instruction)
+        : config.instruction;
+      return [id, {
+        ...config,
+        instruction: flowInstruction(flow, id as StageId, instruction, normalizedConfig.experiment, singleMap),
+      }];
+    }),
+  ) as TaskConfig["stageConfig"];
 
   return {
+    flow,
     session: {
       id: found.session.id,
       studentLabel: found.studentLabel,
@@ -381,16 +435,10 @@ export async function getSessionView(
         targetLanguage: normalizedConfig.targetLanguage,
         consentText: normalizedConfig.consentText,
         retentionDays: normalizedConfig.retentionDays,
-        stageConfig: posttestReference ? {
-          ...normalizedConfig.stageConfig,
-          posttest: {
-            ...normalizedConfig.stageConfig.posttest,
-            instruction: posttestInstructionForReference(normalizedConfig.stageConfig.posttest.instruction),
-          },
-        } : normalizedConfig.stageConfig,
+        stageConfig,
       },
     },
-    stages: STAGES.map((stage, index) => ({
+    stages: stages.map((stage, index) => ({
       ...stage,
       status:
         index < currentIndex || found.session.completedAt
@@ -591,7 +639,7 @@ export async function saveRecordingAudio(input: {
         ...data,
         posttestSupport: {
           policyVersion: POSTTEST_REFERENCE_POLICY,
-          reference: posttestReferenceFromArtifacts(rows, task?.config.speakingTemplate),
+          reference: posttestReferenceFor(rows, task!.config.speakingTemplate, studentFlow(task!.config, session!.groupId)),
         },
       };
     }
@@ -637,7 +685,7 @@ export async function recordPosttestReferenceNavigation(
       where: eq(artifacts.sessionId, sessionId),
       orderBy: [desc(artifacts.createdAt)],
     });
-    const reference = posttestReferenceFromArtifacts(rows, task?.config.speakingTemplate);
+    const reference = posttestReferenceFor(rows, task!.config.speakingTemplate, studentFlow(task!.config, session.groupId));
     if (!reference) throw new ApiError(409, "REFERENCE_UNAVAILABLE", "目前沒有可參考的已確認概念圖。");
     const section = reference.outline?.sections.find(item => item.id === sectionId);
     if ((sectionId && !section) || (mode === "macro_micro" && !section)) {
@@ -876,13 +924,14 @@ export async function completeCurrentStage(
       .where(eq(artifacts.sessionId, sessionId))
       .orderBy(desc(artifacts.createdAt));
     const task = await tx.query.tasks.findFirst({ where: eq(tasks.id, session.taskId) });
+    const flow = studentFlow(task!.config, session.groupId);
     const gate = evaluateStageGate(
       session.currentStage,
-      evidenceForStage(rows, session.currentStage, task?.config.speakingTemplate),
+      evidenceForStage(rows, session.currentStage, task!.config.speakingTemplate, flow),
     );
     if (!gate.ok) throw new ApiError(409, "GATE_NOT_MET", gate.message);
 
-    const next = nextStage(session.currentStage);
+    const next = nextStage(session.currentStage, flow.stageIds);
     const now = new Date();
     const updated = await tx
       .update(studentSessions)

@@ -3,7 +3,7 @@
 import { ArrowLeftRight, Link2, Plus, Redo2, RotateCcw, Save, Trash2, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Core, ElementDefinition, StylesheetJson } from "cytoscape";
-import type { ConceptMap } from "@/lib/ai/schemas";
+import { LIFE_CATEGORIES, type ConceptMap } from "@/lib/ai/schemas";
 import { ConceptMapCanvas, positionedNodes, type PositionedNode } from "@/components/student/concept-map-card";
 
 type EditableEdge = ConceptMap["edges"][number];
@@ -23,7 +23,16 @@ const CATEGORY_LABELS: Record<PositionedNode["category"], string> = {
   place: "地點",
   feeling: "感受",
   quality: "特色",
+  concept: "概念",
+  process: "過程",
+  principle: "原理",
 };
+
+/** Green AI items, as in the source legend of two-group tasks. */
+const SOURCE_MARKING_STYLES: StylesheetJson = [
+  { selector: "node.ai", style: { "background-color": "#e7f6ea", "border-color": "#237032" } },
+  { selector: "edge.ai", style: { "line-color": "#237032", "target-arrow-color": "#237032", color: "#237032" } },
+];
 
 /** Same limits the server enforces on save. */
 const MAX_NODES = 40;
@@ -184,8 +193,13 @@ export function ConceptMapEditor({
   map,
   reviewed,
   busy,
+  sourceMarking = false,
+  subjectContent = false,
   onSave,
 }: {
+  sourceMarking?: boolean;
+  /** Offer the subject-knowledge categories (university tasks). */
+  subjectContent?: boolean;
   /** The map as last saved (the student's edits, or the review result). */
   map: ConceptMap;
   /** The review result before any edits, for "restore". */
@@ -273,7 +287,7 @@ export function ConceptMapEditor({
       if (disposed || !container) return;
       const cy = cytoscape({
         container,
-        style: STYLES,
+        style: sourceMarking ? [...STYLES, ...SOURCE_MARKING_STYLES] : STYLES,
         layout: { name: "preset" },
         // Panning only changes the view. Saved positions remain percentages
         // of the shared drawing plane, including on a narrow screen.
@@ -364,7 +378,7 @@ export function ConceptMapEditor({
       cyRef.current?.destroy();
       cyRef.current = null;
     };
-  }, [addRelation, commit]);
+  }, [addRelation, commit, sourceMarking]);
 
   // Mirror the document into Cytoscape: add, update and remove elements so
   // the canvas always shows exactly the React state.
@@ -485,7 +499,7 @@ export function ConceptMapEditor({
           id,
           labelEn,
           labelZh: newConcept.labelZh.trim() || labelEn,
-          category: "object" as const,
+          category: subjectContent ? ("concept" as const) : ("object" as const),
           source: "student" as const,
           x: round(clamp(50 + Math.cos(turn) * 18)),
           y: round(clamp(50 + Math.sin(turn) * 18)),
@@ -668,7 +682,7 @@ export function ConceptMapEditor({
                   updateNode(selectedNode.id, { category: event.target.value as PositionedNode["category"] })
                 }
               >
-                {Object.entries(CATEGORY_LABELS).map(([value, name]) => (
+                {Object.entries(CATEGORY_LABELS).filter(([value]) => subjectContent || value === selectedNode.category || LIFE_CATEGORIES.some((item) => item === value)).map(([value, name]) => (
                   <option key={value} value={value}>{name}</option>
                 ))}
               </select>

@@ -1,3 +1,4 @@
+import { promptConfigForLearner } from "@/lib/ai/experiment-prompts";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import {
   generateStructured,
@@ -88,7 +89,10 @@ export async function analyzeRecording(input: {
 
   const db = getDb();
   const context = await taskAIContext(input.sessionId);
-  const promptConfig = normalizeTaskConfig(context.task.config).promptConfig;
+  const promptConfig = promptConfigForLearner(
+    normalizeTaskConfig(context.task.config).promptConfig,
+    context.task.config.learnerLevel,
+  );
   if (context.session.currentStage !== input.stageId) {
     const savedAudio = input.audioArtifactId
       ? await db.query.artifacts.findFirst({

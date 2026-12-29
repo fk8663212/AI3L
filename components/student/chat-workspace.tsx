@@ -24,7 +24,18 @@ import {
   type SentenceHint,
 } from "@/lib/ai/schemas";
 import { stageChecklist } from "@/lib/domain/stage-checklist";
-import { STAGES, type StageId } from "@/lib/domain/stages";
+import type { StageId } from "@/lib/domain/stages";
+import { aiHelpStage, selfDirectedStage } from "@/lib/domain/experiment";
+import { parseMapFeedback } from "@/lib/domain/map-feedback";
+import { teacherReviewSchema } from "@/lib/domain/teacher-review";
+import {
+  FeedbackReview,
+  ReasonSelect,
+  ResourceLogPanel,
+  TeacherReviewCard,
+  feedbackChoiceReady,
+  type FeedbackChoice,
+} from "@/components/student/experiment-panels";
 import type {
   ArtifactView,
   SessionView,
@@ -129,6 +140,17 @@ function historyEntries(view: SessionView, stageId: StageId): HistoryEntry[] {
           </ul>
         </>
       );
+    } else if (message.kind === "resource_log") {
+      node = (
+        <>
+          <span className="history-label">我查閱的資料</span>
+          <ul className="history-sentences">
+            {content.none === true
+              ? <li>沒有查閱其他資料</li>
+              : stringArray(content.entries).map((entry) => <li key={entry}>{entry}</li>)}
+          </ul>
+        </>
+      );
     }
     // AI messages (scaffolds, generated maps) are summarised by the student's
     // own decisions above, so they are not repeated here.
@@ -143,11 +165,11 @@ function historyEntries(view: SessionView, stageId: StageId): HistoryEntry[] {
         node: (
           <>
             <span className="history-label">
-              {stageId === "self_concept_map" ? "我的手繪概念圖" : "我的手繪情境圖"}
+              {IMAGE_LABELS[stageId]}
             </span>
             {/* Private authenticated route; Next/Image optimisation is intentionally skipped. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="history-image" src={item.downloadUrl} alt={stageId === "self_concept_map" ? "我的手繪概念圖" : "我的手繪情境圖"} />
+            <img className="history-image" src={item.downloadUrl} alt={IMAGE_LABELS[stageId] ?? ""} />
           </>
         ),
       });
@@ -181,11 +203,14 @@ function historyEntries(view: SessionView, stageId: StageId): HistoryEntry[] {
   return entries.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+const IMAGE_LABELS: Partial<Record<StageId, string>> = {
+  visualization: "我的手繪情境圖",
+  self_concept_map: "我的手繪概念圖",
+  ai_concept_map: "我查閱資料後整合的概念圖",
+};
+
 function LearningHistory({ view, open }: { view: SessionView; open: boolean }) {
-  const stages = STAGES.filter(
-    (stage) =>
-      view.session.completed || stage.order < (STAGES.find((item) => item.id === view.session.currentStage)?.order ?? 0),
-  )
+  const stages = view.stages.filter((stage) => view.session.completed || stage.status === "completed")
     .map((stage) => ({ stage, entries: historyEntries(view, stage.id) }))
     .filter((group) => group.entries.length);
 
@@ -317,7 +342,7 @@ function VisualizationPanel({
           className="textarea"
           value={labelsText}
           onChange={(event) => setLabelsText(event.target.value)}
-          placeholder="例如：lantern, pineapple cake, visitors"
+          placeholder={view.flow.learnerLevel === "university" ? "例如：system, process, result" : "例如：lantern, pineapple cake, visitors"}
         />
       </div>
       <div className="stage-panel-row">
@@ -345,6 +370,20 @@ function VisualizationPanel({
 
 function SelfConceptPanel({ view, onSaved }: { view: SessionView; onSaved: (view: SessionView) => void }) {
   const saved = artifact(view, "self_concept_map", "image");
+  if (selfDirectedStage(view.flow, "self_concept_map")) {
+    return (
+      <div className="stage-panel">
+        <p className="panel-hint">
+          在紙上畫：中間寫主題，周圍寫相關的概念，用箭頭連起來並在箭頭旁寫關係詞。先只用你已經知道的內容，下一階段才查資料。
+        </p>
+        {!saved ? (
+          <ImageUploader sessionId={view.session.id} stage="self_concept_map" onSaved={onSaved} />
+        ) : (
+          <UploadedImageCard artifact={saved} title="我的手繪概念圖" alt="學生上傳的手繪概念圖" onDeleted={onSaved} />
+        )}
+      </div>
+    );
+  }
   return (
     <div className="stage-panel">
       <p className="panel-hint">這張圖先由你自行繪製。上傳後，AI 會在後續概念擴充階段讀取它，與你保留的情境詞彙及活動主題一起整合；AI 新增的內容仍由你篩選。</p>
@@ -555,7 +594,7 @@ function ImageAnalysisPanel({
         <span style={{ width: `${((suggestions.length - undecided) / suggestions.length) * 100}%` }} />
       </div>
       <p className="panel-hint">
-        已決定 {suggestions.length - undecided} / {suggestions.length}。只保留真的出現在你的圖或經驗裡的詞，AI 可能會看錯。
+        已決定 {suggestions.length - undecided} / {suggestions.length}。只保留真的出現在你的圖{view.flow.learnerLevel === "university" ? "" : "或經驗"}裡的詞，AI 可能會看錯。
       </p>
       <div className="review-list">
         {suggestions.map((item) => {
@@ -673,6 +712,17 @@ function AIConceptPanel({
     );
   });
 
+  const { experiment, shared, modules, learnerLevel } = view.flow;
+  const feedback = parseMapFeedback(output?.data.feedback);
+  const [reasons, setReasons] = useState<Record<string, string>>(
+    () => (reviewed ? (decisionsArtifact?.data.reasons as Record<string, string> | undefined) : undefined) ?? {},
+  );
+  const [feedbackChoices, setFeedbackChoices] = useState<Record<string, FeedbackChoice>>(() =>
+    Object.fromEntries(
+      ((reviewed && (decisionsArtifact?.data.feedbackDecisions as Array<FeedbackChoice & { id: string }> | undefined)) || [])
+        .map(({ id, status, labelEn, labelZh }) => [id, { status, labelEn, labelZh }]),
+    ),
+  );
   const background = useBackgroundAI(view, "ai_concept_map", parsed.success, perform, onSaved);
   const finalMap = conceptMapSchema.safeParse(decisionsArtifact?.data.accepted);
   const reviewedMap = conceptMapSchema.safeParse(
@@ -707,7 +757,11 @@ function AIConceptPanel({
   // decision of its own.
   const orphaned = (item: (typeof aiItems)[number]) =>
     !("labelEn" in item) && (removed.has(item.from) || removed.has(item.to));
-  const undecided = aiItems.filter((item) => !choices[item.id] && !orphaned(item)).length;
+  const undecided = aiItems.filter((item) => !choices[item.id] && !orphaned(item)).length
+    + feedback.filter((item) => !feedbackChoiceReady(feedbackChoices[item.id])).length;
+  const missingReasons = shared.decisionReasons
+    ? [...aiItems.filter((item) => "labelEn" in item), ...feedback].filter((item) => !reasons[item.id]?.trim()).length
+    : 0;
   const locked = reviewed && !editing;
   const preview = locked && reviewedMap.success ? reviewedMap.data : { nodes: keptNodes, edges: keptEdges };
 
@@ -715,14 +769,32 @@ function AIConceptPanel({
     <div className="stage-panel panel-columns concept-review-panel">
       <div className="panel-column concept-review-preview">
       <StepHeading step={1} title="比較 AI 的擴充概念圖" done />
-      <ConceptMapCard map={preview} title="擴充概念圖（預覽你的選擇）" />
+      <ConceptMapCard map={preview} title="擴充概念圖（預覽你的選擇）" feedback={locked ? [] : feedback} />
       </div>
 
       <div className="panel-column concept-review-decisions">
-      <StepHeading step={2} title="審核 AI 新增的概念與關係" done={reviewed} />
-      <p className="panel-hint">逐項保留或移除，概念圖會同步更新。藍色是你原有的，橘色是 AI 新增的；移除概念時，相連關係也會一起移除。確認後，可在下方步驟 3 直接拖曳概念、修改關係詞或連接概念。</p>
+      {feedback.length ? (
+        <>
+          <StepHeading step={2} title="查證 AI 對你原圖的疑問" done={reviewed} />
+          <p className="panel-hint">紅色是疑似錯誤，黃色是需要再查證的地方。AI 也可能看錯，請查過資料再決定要不要改。</p>
+          <FeedbackReview
+            map={parsed.data}
+            feedback={feedback}
+            choices={feedbackChoices}
+            reasons={reasons}
+            withReasons={shared.decisionReasons}
+            locked={locked}
+            onChoice={(id, choice) => setFeedbackChoices((current) => ({ ...current, [id]: choice }))}
+            onReason={(id, reason) => setReasons((current) => ({ ...current, [id]: reason }))}
+          />
+        </>
+      ) : null}
+      <StepHeading step={feedback.length ? 3 : 2} title="審核 AI 新增的概念與關係" done={reviewed} />
+      <p className="panel-hint">逐項保留或移除，概念圖會同步更新。藍色是你原有的，{experiment ? "綠色" : "橘色"}是 AI 新增的；移除概念時，相連關係也會一起移除。確認後，可在下方直接拖曳概念、修改關係詞或連接概念。</p>
       {aiItems.some(item => item.enrichment) ? (
-        <p className="info-banner">「背景補述」是 AI 依活動主題與簡介聯想到的可能內容，不代表你真的做過。請確認是否符合你的經驗或想表達的內容，再決定保留或移除。</p>
+        <p className="info-banner">{learnerLevel === "university"
+          ? "「背景補述」是 AI 依主題提出的候選知識，不保證正確。請查閱教材或可信資料確認後，再決定保留或移除。"
+          : "「背景補述」是 AI 依活動主題與簡介聯想到的可能內容，不代表你真的做過。請確認是否符合你的經驗或想表達的內容，再決定保留或移除。"}</p>
       ) : null}
       <div className="stage-panel-row">
         <button className="button secondary" type="button" disabled={background.waiting}
@@ -767,12 +839,25 @@ function AIConceptPanel({
                     type="button"
                     aria-pressed={choice === value}
                     disabled={locked || followsNode}
-                    onClick={() => setChoices((current) => ({ ...current, [item.id]: value }))}
+                    onClick={() => {
+                      if (choice !== value) setReasons((current) => ({ ...current, [item.id]: "" }));
+                      setChoices((current) => ({ ...current, [item.id]: value }));
+                    }}
                   >
                     {value === "keep" ? "保留" : "移除"}
                   </button>
                 ))}
               </div>
+              {shared.decisionReasons && isNode && choice ? (
+                <ReasonSelect
+                  key={choice}
+                  kind={choice}
+                  about={item.labelEn}
+                  value={reasons[item.id] ?? ""}
+                  disabled={locked}
+                  onChange={(reason) => setReasons((current) => ({ ...current, [item.id]: reason }))}
+                />
+              ) : null}
             </div>
           );
         })}
@@ -788,7 +873,7 @@ function AIConceptPanel({
             onClick={() => {
               if (
                 hasEdits &&
-                !window.confirm("重新決定保留或移除後，你在步驟 3 對概念圖做的調整會被捨棄。要繼續嗎？")
+                !window.confirm("重新決定保留或移除後，你對概念圖做的調整會被捨棄。要繼續嗎？")
               ) {
                 return;
               }
@@ -802,27 +887,32 @@ function AIConceptPanel({
         <button
           className="button"
           type="button"
-          disabled={undecided > 0}
+          disabled={undecided > 0 || missingReasons > 0}
           onClick={async () => {
             const rejectedIds = aiItems
               .filter((item) => removed.has(item.id) || orphaned(item))
               .map((item) => item.id);
             const confirmedEnrichmentIds = aiItems.filter(item => item.enrichment && choices[item.id] === "keep" && !orphaned(item)).map(item => item.id);
-            const result = await perform({ action: "review_concepts", rejectedIds, confirmedEnrichmentIds, sourceArtifactId: output!.id });
+            const result = await perform({ action: "review_concepts", rejectedIds, confirmedEnrichmentIds, sourceArtifactId: output!.id,
+              ...(feedback.length ? { feedbackDecisions: feedback.map((item) => ({ id: item.id, ...feedbackChoices[item.id] })) } : {}),
+              ...(shared.decisionReasons ? { reasons } : {}),
+            });
             if (result) setEditing(false);
           }}
         >
-          {undecided > 0 ? `還有 ${undecided} 項沒有決定` : "確認概念圖"}
+          {undecided > 0 ? `還有 ${undecided} 項沒有決定` : missingReasons > 0 ? `還有 ${missingReasons} 項沒有理由` : "確認概念圖"}
         </button>
       )}
       </div>
       {locked && finalMap.success && reviewedMap.success ? (
         <div className="panel-wide">
-          <StepHeading step={3} title="調整你的概念圖（可以移動、修改、新增或刪除）" done={hasEdits} />
+          <StepHeading step={feedback.length ? 4 : 3} title="調整你的概念圖（可以移動、修改、新增或刪除）" done={hasEdits} />
           <ConceptMapEditor
             key={decisionsArtifact?.id}
             map={finalMap.data}
             reviewed={reviewedMap.data}
+            sourceMarking={experiment}
+            subjectContent={learnerLevel === "university"}
             busy={savingMap}
             onSave={async (edit) => {
               setSavingMap(true);
@@ -833,14 +923,204 @@ function AIConceptPanel({
           />
         </div>
       ) : null}
-      {locked ? <div className="panel-wide"><SpeakingOutlinePanel view={view} perform={perform} /></div> : null}
+      {shared.resourceLog ? (
+        <div className="panel-wide">
+          <StepHeading step={feedback.length ? 5 : 4} title="記下你查閱的資料" done={Boolean(artifact(view, "ai_concept_map", "resource_log"))} />
+          <ResourceLogPanel saved={artifact(view, "ai_concept_map", "resource_log")} allowNone perform={perform} />
+        </div>
+      ) : null}
+      {locked && modules.aiLanguage ? <div className="panel-wide"><SpeakingOutlinePanel view={view} perform={perform} /></div> : null}
     </div>
   );
 }
 
-// Stages where the student works with AI output. Stage 2 runs an analysis in
-// the background, but the student does not see it there, so it is not listed.
-const AI_HELP_STAGES = new Set<StageId>(["image_analysis", "ai_concept_map", "sentence_scaffold"]);
+/** Turns the photo of the integrated map into data. Nothing is added to it. */
+function TranscriptionReview({
+  view,
+  perform,
+  onSaved,
+}: {
+  view: SessionView;
+  perform: Perform;
+  onSaved: (view: SessionView) => void;
+}) {
+  const output = artifact(view, "ai_concept_map", "generated_concept_map");
+  const decisions = artifact(view, "ai_concept_map", "concept_decisions");
+  const transcribed = conceptMapSchema.safeParse(output?.data);
+  const finalMap = conceptMapSchema.safeParse(decisions?.data.accepted);
+  const reviewedMap = conceptMapSchema.safeParse(decisions?.data.reviewAccepted ?? decisions?.data.accepted);
+  const confirmed = Array.isArray(decisions?.data.pending) && decisions.data.pending.length === 0;
+  const background = useBackgroundAI(view, "ai_concept_map", transcribed.success, perform, onSaved);
+  const [saving, setSaving] = useState(false);
+
+  if (!transcribed.success) {
+    return background.waiting ? (
+      <div className="ai-note" role="status">
+        <LoaderCircle className="spin" size={18} aria-hidden="true" />
+        <div>
+          <strong>正在把你的圖轉成數位版</strong>
+          <p>只會照抄圖上的內容，不會新增或修改。完成後會自動顯示在這裡。</p>
+        </div>
+      </div>
+    ) : (
+      <>
+        <p className="panel-hint">這次沒有轉換成功。請再試一次；如果一直失敗，請告訴老師。</p>
+        <button className="button" type="button" onClick={background.request}>重新轉換</button>
+      </>
+    );
+  }
+  if (!confirmed || !finalMap.success || !reviewedMap.success) {
+    return (
+      <>
+        <p className="panel-hint">請和你畫的圖比對。這裡只照抄你的內容，沒有新增或糾正；有看錯的字，確認後可以直接修改。</p>
+        <ConceptMapCard map={transcribed.data} title="數位版概念圖" />
+        <button
+          className="button"
+          type="button"
+          onClick={() => perform({ action: "review_concepts", rejectedIds: [], sourceArtifactId: output!.id })}
+        >
+          比對完成，確認概念圖
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="panel-hint">概念圖已確認。如果有轉錯的字或連線，可以在這裡修改後保存。</p>
+      <ConceptMapEditor
+        key={decisions?.id}
+        map={finalMap.data}
+        reviewed={reviewedMap.data}
+        sourceMarking
+        subjectContent={view.flow.learnerLevel === "university"}
+        busy={saving}
+        onSave={async (edit) => {
+          setSaving(true);
+          const result = await perform({ action: "save_concept_map", ...edit });
+          setSaving(false);
+          return Boolean(result);
+        }}
+      />
+    </>
+  );
+}
+
+/** Stage "整合" for a group that extends its map without generative AI. */
+function IntegrationPanel({
+  view,
+  perform,
+  onSaved,
+}: {
+  view: SessionView;
+  perform: Perform;
+  onSaved: (view: SessionView) => void;
+}) {
+  const image = artifact(view, "ai_concept_map", "image");
+  const resources = artifact(view, "ai_concept_map", "resource_log");
+  const first = view.flow.shared.resourceLog ? 2 : 1;
+  const decisions = artifact(view, "ai_concept_map", "concept_decisions");
+  return (
+    <div className="stage-panel">
+      {view.flow.shared.resourceLog ? (
+        <>
+          <StepHeading step={1} title="查閱資料，並記下你查了什麼" done={Boolean(resources)} />
+          <ResourceLogPanel saved={resources} allowNone={false} perform={perform} />
+        </>
+      ) : null}
+      <StepHeading step={first} title="在紙上補充或修正概念圖，拍照上傳" done={Boolean(image)} />
+      {image ? (
+        <UploadedImageCard artifact={image} title="我整合後的概念圖" alt="學生查閱資料後整合的概念圖" onDeleted={onSaved} />
+      ) : (
+        <ImageUploader sessionId={view.session.id} stage="ai_concept_map" onSaved={onSaved} />
+      )}
+      <StepHeading
+        step={first + 1}
+        title="核對數位版概念圖"
+        done={Array.isArray(decisions?.data.pending) && decisions.data.pending.length === 0}
+      />
+      {image ? (
+        <TranscriptionReview key={image.id} view={view} perform={perform} onSaved={onSaved} />
+      ) : (
+        <p className="panel-hint">上傳後，系統會把你的圖轉成數位版，正式報告前可以用它練習。</p>
+      )}
+    </div>
+  );
+}
+
+/** Sentences and speaking practice without AI hints. */
+function SelfSentencePanel({
+  view,
+  perform,
+  onSaved,
+}: {
+  view: SessionView;
+  perform: Perform;
+  onSaved: (view: SessionView) => void;
+}) {
+  const saved = stringArray(artifact(view, "sentence_scaffold", "sentences")?.data.sentences);
+  const audio = artifact(view, "sentence_scaffold", "audio");
+  const map = conceptMapSchema.safeParse(artifact(view, "ai_concept_map", "concept_decisions")?.data.accepted);
+  const config = view.task.config.stageConfig.sentence_scaffold;
+  const [draft, setDraft] = useState(saved.join("\n"));
+  const sentences = draft.split("\n").map((sentence) => sentence.trim()).filter(Boolean);
+  const unsaved = !sameList(sentences, saved);
+  const invalid = sentences.some((sentence) => sentence.length < 2 || sentence.length > 500) || sentences.length > 20;
+  return (
+    <div className="stage-panel">
+      {map.success ? <ConceptMapCard map={map.data} title="我確認後的概念圖" /> : null}
+      <StepHeading step={1} title="準備至少 3 個自己的英文句子" done={saved.length >= 3 && !unsaved} />
+      <div className="field" style={{ margin: 0 }}>
+        <label htmlFor="self-sentences">每行一句，可以查字典或教材</label>
+        <textarea
+          id="self-sentences"
+          className="textarea"
+          value={draft}
+          placeholder="每行寫一句自己的英文，說明概念圖上的內容。"
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </div>
+      <div className="stage-panel-row">
+        <small className="muted" style={{ flex: 1 }}>
+          已寫 {sentences.length} 句{sentences.length < 3 ? `，還差 ${3 - sentences.length} 句` : ""}
+          {invalid ? "。每句最多 500 個字元，最多 20 句" : ""}
+        </small>
+        <button
+          className={unsaved ? "button" : "button secondary"}
+          type="button"
+          disabled={!unsaved || sentences.length < 3 || invalid}
+          onClick={() => perform({
+            action: "save_sentences",
+            phase: "draft",
+            sentences,
+            hintLevel: 0,
+            idempotencyKey: crypto.randomUUID(),
+          })}
+        >
+          {unsaved || !saved.length ? "保存句子" : "已保存"}
+        </button>
+      </div>
+      <StepHeading step={2} title="把你的句子說一次並錄下來" done={Boolean(audio)} />
+      {audio ? (
+        <div className="success-banner">
+          <CheckCircle2 size={16} aria-hidden="true" /> 口說練習已保存。
+        </div>
+      ) : saved.length >= 3 ? (
+        <>
+          <p className="panel-hint">約 {config.minimumRecordingSeconds}–{config.maximumRecordingSeconds} 秒。</p>
+          <AudioRecorder
+            stage="sentence_scaffold"
+            sessionId={view.session.id}
+            minimumSeconds={config.minimumRecordingSeconds}
+            maximumSeconds={config.maximumRecordingSeconds}
+            onSaved={onSaved}
+          />
+        </>
+      ) : (
+        <p className="panel-hint">保存 3 個以上的句子後就可以錄音。</p>
+      )}
+    </div>
+  );
+}
 
 const HINT_LEVELS = [
   { level: 1, name: "想一想", help: "一個引導問題和可以加進去的詞" },
@@ -1044,7 +1324,7 @@ function SentencePanel({
               className="textarea"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={speakingTemplate?.id === "problem_solution" ? "每行寫一句自己的英文，描述你觀察到的情況、知道的原因或自己的處理想法。" : speakingTemplate?.id === "chronological" ? "每行寫一句自己的英文，說明你實際做過或知道的內容。" : "I saw many red lanterns.\nVisitors bought pineapple cakes.\nThe market felt lively."}
+              placeholder={view.flow.learnerLevel === "university" ? "每行寫一句自己的英文，說明你知道的概念、過程或關係。" : speakingTemplate?.id === "problem_solution" ? "每行寫一句自己的英文，描述你觀察到的情況、知道的原因或自己的處理想法。" : speakingTemplate?.id === "chronological" ? "每行寫一句自己的英文，說明你實際做過或知道的內容。" : "I saw many red lanterns.\nVisitors bought pineapple cakes.\nThe market felt lively."}
             />
           </div>
           <div className="stage-panel-row">
@@ -1198,7 +1478,9 @@ function StagePanel({
               view={view}
               onSaved={onSaved}
               prompt={view.posttestReference
-                ? "錄音時可參考概念圖的段落順序與細節。盡量用自己的句子，把這次學到的內容說完整。"
+                ? `錄音時可參考概念圖${view.posttestReference.outline ? "的段落順序與細節" : "上的概念與關係"}。盡量用自己的句子，把這次學到的內容說完整。`
+                : !view.flow.shared.posttestMap
+                ? "這次報告不提供概念圖。請依自己的記憶，把這次學到的內容說完整。"
                 : "目前沒有可參考的已確認概念圖。請依自己的記憶，用這次學到的內容完成最後一次錄音。"}
             />
           </div>
@@ -1211,8 +1493,14 @@ function StagePanel({
     case "image_analysis":
       return <ImageAnalysisPanel view={view} perform={perform} onSaved={onSaved} />;
     case "ai_concept_map":
+      if (selfDirectedStage(view.flow, "ai_concept_map")) {
+        return <IntegrationPanel view={view} perform={perform} onSaved={onSaved} />;
+      }
       return <AIConceptPanel key={artifact(view, "ai_concept_map", "generated_concept_map")?.id ?? artifact(view, "ai_concept_map", "ai_concept_map")?.id ?? "waiting"} view={view} perform={perform} onSaved={onSaved} />;
     case "sentence_scaffold":
+      if (selfDirectedStage(view.flow, "sentence_scaffold")) {
+        return <SelfSentencePanel view={view} perform={perform} onSaved={onSaved} />;
+      }
       return <SentencePanel view={view} perform={perform} onSaved={onSaved} />;
   }
 }
@@ -1238,10 +1526,16 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
       minimumSeconds: stageConfig.minimumRecordingSeconds,
       maximumSeconds: stageConfig.maximumRecordingSeconds,
       speakingTemplate: view.task.config.speakingTemplate,
+      flow: view.flow,
     },
   );
-  const remaining = checklist.filter((step) => !step.done).length;
-  const isLastStage = currentDefinition.order === STAGES.length;
+  const remaining = checklist.filter((step) => !step.done && !step.optional).length;
+  const recordingSkipped = checklist.some((step) => step.optional && !step.done);
+  const isLastStage = currentDefinition.order === view.stages.length;
+  const allDone = `${"零一二三四五六七"[view.stages.length]}個階段全部完成`;
+  const teacherReview = teacherReviewSchema.safeParse(artifact(view, "posttest", "teacher_review")?.data);
+  const finalDecisions = artifact(view, "ai_concept_map", "concept_decisions");
+  const finalMap = conceptMapSchema.safeParse(finalDecisions?.data.accepted);
 
   // A new stage starts at the top, where its instructions are.
   useEffect(() => {
@@ -1287,7 +1581,7 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
   const studentLabel = view.session.studentLabel ?? view.session.id.slice(0, 8);
 
   return (
-    <main className="workspace student-workspace">
+    <main className="workspace student-workspace" data-marking={view.flow.experiment ? "sources" : undefined}>
       <section className="chat-shell student-shell">
         <header className="app-bar">
           <div className="app-bar-brand">
@@ -1296,13 +1590,14 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
               <strong>{view.task.title}</strong>
               <span>
                 {view.session.completed
-                  ? "七個階段全部完成"
-                  : `第 ${currentDefinition.order} / ${STAGES.length} 階段`}
+                  ? allDone
+                  : `第 ${currentDefinition.order} / ${view.stages.length} 階段`}
               </span>
             </div>
           </div>
           <StageStepper stages={view.stages} />
           <div className="app-bar-account">
+            {view.flow.testMode ? <span className="tag warning">測試模式</span> : null}
             <span>{studentLabel}</span>
             <button className="button secondary compact" type="button" onClick={signOut}>
               <LogOut size={15} aria-hidden="true" />
@@ -1318,19 +1613,22 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
                 <span className="completion-icon">
                   <Check size={36} strokeWidth={2.6} aria-hidden="true" />
                 </span>
-                <h1>七個階段全部完成！</h1>
-                <p>你的作品和錄音都已保存。可以登出並關閉這個頁面，下面可以回顧你的學習紀錄。</p>
+                <h1>{allDone}！</h1>
+                <p>{view.flow.testMode ? "這是測試，流程已走完。" : "你的作品和錄音都已保存。"}可以登出並關閉這個頁面，下面可以回顧你的學習紀錄。</p>
                 <button className="button" type="button" onClick={signOut}>
                   <LogOut size={17} aria-hidden="true" />
                   登出
                 </button>
+                {teacherReview.success && finalMap.success && teacherReview.data.sourceArtifactId === finalDecisions?.id ? (
+                  <TeacherReviewCard map={finalMap.data} review={teacherReview.data} />
+                ) : null}
               </div>
             ) : (
               <>
                 <div className="stage-intro">
                   <div className="stage-intro-text">
-                    <span className={`stage-badge ${AI_HELP_STAGES.has(stage) ? "ai" : "self"}`}>
-                      {AI_HELP_STAGES.has(stage) ? "AI 會協助你" : "這一階段由你自己完成"}
+                    <span className={`stage-badge ${aiHelpStage(view.flow, stage) ? "ai" : "self"}`}>
+                      {aiHelpStage(view.flow, stage) ? "AI 會協助你" : "這一階段由你自己完成"}
                     </span>
                     <h1>{currentDefinition.title}</h1>
                     <p>{stageConfig.instruction}</p>
@@ -1382,7 +1680,9 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
               ) : null}
               <div className={`gate-row ${view.gate.ok ? "ready" : ""}`}>
                 <span aria-live="polite">
-                  {view.gate.ok
+                  {view.gate.ok && recordingSkipped
+                    ? "測試模式：不錄音也可以繼續。"
+                    : view.gate.ok
                     ? isLastStage
                       ? "都完成了！可以提交後測。"
                       : "這個階段完成了！"

@@ -9,6 +9,10 @@ export type SpeechMeasures = {
 export type PrePostRow = {
   sessionId: string;
   studentLabel: string | null;
+  /** Experiment group, e.g. "G1 自主資源查閱"; null without a design. */
+  group?: string | null;
+  /** From a test-mode task: not research data. */
+  testMode?: boolean;
   completed: boolean;
   currentStage: string;
   pre: SpeechMeasures;
@@ -98,7 +102,16 @@ export function summarizePrePost(rows: PrePostRow[]): Record<Measure, MeasureSum
   ) as Record<Measure, MeasureSummary>;
 }
 
-function csvCell(value: unknown): string {
+/** One summary per experiment group, in group order; empty without groups. */
+export function summarizeByGroup(rows: PrePostRow[]) {
+  const groups = [...new Set(rows.flatMap((row) => (row.group ? [row.group] : [])))].sort();
+  return groups.map((group) => {
+    const own = rows.filter((row) => row.group === group);
+    return { group, students: own.length, summary: summarizePrePost(own) };
+  });
+}
+
+export function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   const text = String(value);
   // Neutralise spreadsheet formulas (a cell starting with = + - @), then quote.
@@ -117,6 +130,8 @@ export function prePostCsv(rows: PrePostRow[]): string {
       `post_${measure}`,
       `change_${measure}`,
     ]),
+    "group",
+    "test_mode",
   ];
   const lines = rows.map((row) =>
     [
@@ -129,6 +144,8 @@ export function prePostCsv(rows: PrePostRow[]): string {
         const post = row.post[measure];
         return [pre, post, pre === null || post === null ? null : round2(post - pre)];
       }),
+      row.group,
+      row.testMode === true,
     ]
       .map(csvCell)
       .join(","),

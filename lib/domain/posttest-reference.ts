@@ -47,6 +47,7 @@ type ReferenceArtifact = {
 export function posttestReferenceFromArtifacts(
   rows: ReferenceArtifact[],
   template?: SpeakingTemplate,
+  options: { sections: boolean } = { sections: true },
 ): PosttestReference | null {
   const active = rows.filter(row => row.supersededAt === null);
   const audio = active.find(row => row.stageId === "posttest" && row.type === "audio");
@@ -62,7 +63,7 @@ export function posttestReferenceFromArtifacts(
     || !Array.isArray(decisions.data.pending) || decisions.data.pending.length) return null;
 
   const saved = active.find(row => row.stageId === "ai_concept_map" && row.type === "speaking_outline");
-  const plan = validSpeakingOutline(saved?.data, parsed.data, template ?? null);
+  const plan = options.sections ? validSpeakingOutline(saved?.data, parsed.data, template ?? null) : null;
   return posttestReferenceSchema.parse({
     policyVersion: POSTTEST_REFERENCE_POLICY,
     mapArtifactId: decisions.id,

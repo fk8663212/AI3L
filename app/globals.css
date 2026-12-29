@@ -3772,12 +3772,13 @@ button {
     gap: 12px;
   }
 
-  /* The stepper takes its own full-width row as seven segments. */
+  /* The stepper takes its own full-width row, one segment per stage. */
   .stage-stepper {
     order: 3;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: 5px;
   }
 
@@ -3806,7 +3807,7 @@ button {
     padding: 12px 16px;
   }
 
-  .app-bar-account > span {
+  .app-bar-account > span:not(.tag) {
     display: none;
   }
 
@@ -4931,3 +4932,61 @@ button {
     font-size: 10px;
   }
 }
+
+/* ---- Two-group experiments ------------------------------------------------ */
+.experiment-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; margin: 0; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--canvas); }
+.experiment-settings legend { padding: 0 6px; font-weight: 800; }
+.experiment-settings .field { min-width: 0; margin: 0; }
+.experiment-settings small { display: block; color: var(--ink-soft); font-weight: 400; line-height: 1.6; }
+.experiment-settings .error-banner { display: flex; align-items: center; gap: 8px; }
+.experiment-settings summary { cursor: pointer; font-weight: 700; }
+.experiment-modules caption, .table caption { padding: 10px 14px; text-align: left; font-weight: 700; }
+.experiment-modules th[scope="row"] { min-width: 220px; text-align: left; white-space: normal; }
+.experiment-modules th[scope="row"] .tag { margin-left: 8px; }
+.experiment-modules thead label { display: block; margin-bottom: 6px; }
+.experiment-modules thead .input { min-width: 170px; }
+.experiment-check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.experiment-check input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; }
+.test-mode-option { margin: 4px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; font-weight: 700; }
+.test-mode-option.on { border-color: #b78103; background: #fff8db; }
+.test-mode-option small { display: block; color: var(--ink-soft); font-weight: 400; line-height: 1.6; }
+.experiment-shared, .experiment-flows { display: grid; gap: 12px; }
+.experiment-shared-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 20px; }
+.experiment-flows > div { display: flex; gap: 12px; align-items: flex-start; }
+.experiment-flows > div > span { flex: none; padding-top: 5px; font-weight: 800; }
+.experiment-flows ol { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: flow; }
+.experiment-flows li { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--paper); font-size: .85rem; counter-increment: flow; }
+.experiment-flows li::before { content: counter(flow) "."; font-weight: 700; }
+.experiment-flows li.ai { border-color: var(--green); color: var(--green); }
+@media (max-width: 640px) {
+  .experiment-settings { padding: 14px; }
+  .experiment-modules th[scope="row"] { min-width: 150px; }
+  .experiment-modules thead .input { min-width: 130px; }
+}
+
+/* Blue student, green AI, red possible error, yellow to check. Always with text. */
+[data-marking="sources"] :is(.concept-map-card, .speaking-outline) { --ai: var(--green); --ai-text: var(--green); --ai-soft: var(--green-soft); --gold: var(--green); }
+.concept-node.possible_error { border-color: var(--danger); background: var(--danger-soft); }
+.concept-node.possible_error em { color: var(--danger); }
+.concept-node.needs_clarification { border-color: #b78103; background: #fff8db; }
+.concept-node.needs_clarification em { color: #7a5600; }
+.concept-edge-layer g.possible_error line { stroke: var(--danger); }
+.concept-edge-layer g.possible_error text { fill: var(--danger); }
+.concept-edge-layer g.needs_clarification line { stroke: #b78103; }
+.concept-edge-layer g.needs_clarification text { fill: #7a5600; }
+.edge-list > div.possible_error { border-left-color: var(--danger); }
+.edge-list > div.needs_clarification { border-left-color: #b78103; }
+.concept-map-legend span.possible_error, .feedback-tag.possible_error { color: var(--danger); background: var(--danger-soft); }
+.concept-map-legend span.needs_clarification, .feedback-tag.needs_clarification { color: #7a5600; background: #fff8db; }
+.feedback-tag { display: inline-block; margin-bottom: 6px; padding: 2px 9px; border-radius: 999px; font-size: .78rem; font-weight: 700; }
+.student-shell .feedback-item.possible_error { border-left: 4px solid var(--danger); }
+.student-shell .feedback-item.needs_clarification { border-left: 4px solid #b78103; }
+.review-item .review-reason, .feedback-item .review-edit-row { grid-column: 1 / -1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+.review-item .review-reason > *, .feedback-item .review-edit-row > * { flex: 1 1 180px; min-width: 0; }
+.resource-log { display: grid; gap: 12px; }
+.teacher-review-card { margin-top: 20px; text-align: left; }
+.teacher-review-card ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.teacher-review-form { width: min(1180px, 100%); margin: 0 auto 20px; }
+.teacher-review-form h2, .teacher-review-form p { margin: 0 0 6px; }
+.teacher-review-form > .button { justify-self: start; }
+.teacher-review-fix { display: grid; gap: 6px; min-width: 220px; }

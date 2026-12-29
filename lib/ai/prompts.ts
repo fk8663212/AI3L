@@ -2,6 +2,9 @@ import { paragraphHintsContract, templateAnalysisContract } from "@/lib/ai/speak
 import type { SpeakingTemplate } from "@/lib/domain/speaking-templates";
 import { conceptMapSchema } from "@/lib/ai/schemas";
 import { conceptMapWithoutEnrichmentNotes } from "@/lib/domain/concept-enrichment";
+import { adaptToLearner, MAP_FEEDBACK_CONTRACT } from "@/lib/ai/experiment-prompts";
+import type { LearnerLevel } from "@/lib/domain/experiment";
+
 export const BASE_SYSTEM_PROMPT = `
 你是一名支援台灣國中生英語口說的學習鷹架助理。
 你的工作不是替學生虛構經驗或直接完成口說稿，而是把學生自己的圖像與概念轉成可供選擇的語言資源。
@@ -67,6 +70,14 @@ export const CONCEPT_MAP_OUTPUT_CONTRACT = `
 【固定研究輸出契約】
 學生原始概念來源是隨請求附上的手繪概念圖圖片；必須先讀取圖片中的節點、方向連線與關係詞，無法辨識時應保守處理，不得假設學生輸入了未出現的概念。
 輸出必須是一張可單獨閱讀的新概念圖，而不是詞彙清單：至少包含 3 個 nodes、2 條有方向且有中英文關係詞的 edges；每條 edge 的 from/to 必須對應輸出的 node id，並清楚標示 student 或 ai 來源。
+
+【學生原文逐字保留】
+source 為 student 的項目是研究資料，代表學生自己寫的字，優先於其他任何要求（包括「英文必須自然」與程度設定）：
+- labelEn、relationEn 逐字照抄圖上的英文，保留原本的拼字、文法、時態、單複數與大小寫錯誤；不可換成同義詞、不可潤飾或補字。例如圖上寫 needs 就輸出 needs（不可寫成 requires），圖上寫 he go 就輸出 he go。
+- 圖上有中文時照抄到 labelZh、relationZh；圖上沒有中文時才由你翻譯。圖上只有中文時，labelEn、relationEn 才由你翻譯。
+- 連線的起點、終點與方向依照原圖，不可更改。連線上沒有寫關係詞時，由你建議關係詞，該 edge 的 source 必須是 "ai"。
+- 不要為了修正或換個說法，另外新增意思相同的 node 或 edge。
+輸出前，請逐一對照圖片，確認每個 student 項目的英文和圖上寫的完全相同。
 
 【活動背景與知識補述】
 活動主題：{{task.title}}
@@ -178,8 +189,9 @@ function renderPromptTemplate(
 
 export function effectiveImageAnalysisTemplate(
   template = IMAGE_ANALYSIS_PROMPT_TEMPLATE,
+  level?: LearnerLevel,
 ): string {
-  return `${template.trim()}\n\n${IMAGE_ANALYSIS_OUTPUT_CONTRACT}`;
+  return adaptToLearner(`${template.trim()}\n\n${IMAGE_ANALYSIS_OUTPUT_CONTRACT}`, level);
 }
 
 /** Generalize only unchanged legacy defaults, keeping teacher edits intact. */
@@ -194,20 +206,22 @@ export function promptConfigForSpeakingTemplate(config: TaskPromptConfig, templa
 
 export function effectiveConceptExpansionTemplate(
   template = CONCEPT_EXPANSION_PROMPT_TEMPLATE,
+  options: { learnerLevel?: LearnerLevel; errorCheck?: boolean } = {},
 ): string {
   const requiredInputs = [
     !template.includes("{{student.conceptMapJson}}") ? "學生手繪概念圖附件資訊：\n{{student.conceptMapJson}}" : "",
     !template.includes("{{student.acceptedVocabularyJson}}") ? "學生已確認的情境詞彙：\n{{student.acceptedVocabularyJson}}" : "",
   ].filter(Boolean).join("\n\n");
-  return `${template.trim()}${requiredInputs ? `\n\n${requiredInputs}` : ""}\n\n${CONCEPT_MAP_OUTPUT_CONTRACT}`;
+  return adaptToLearner(`${template.trim()}${requiredInputs ? `\n\n${requiredInputs}` : ""}\n\n${CONCEPT_MAP_OUTPUT_CONTRACT}${options.errorCheck ? `\n\n${MAP_FEEDBACK_CONTRACT}` : ""}`, options.learnerLevel);
 }
 
 export function imageAnalysisPrompt(input: {
   speakingTemplate?: SpeakingTemplate;
+  learnerLevel?: LearnerLevel;
   taskTitle: string;
   studentLabels: string[];
 }, template = IMAGE_ANALYSIS_PROMPT_TEMPLATE): string {
-  return renderPromptTemplate(effectiveImageAnalysisTemplate(template), {
+  return renderPromptTemplate(effectiveImageAnalysisTemplate(template, input.learnerLevel), {
     "task.title": input.taskTitle,
     "student.labels": input.studentLabels.join(", ") || "沒有",
   }) + templateAnalysisContract(input.speakingTemplate);
@@ -215,12 +229,14 @@ export function imageAnalysisPrompt(input: {
 
 export function conceptExpansionPrompt(input: {
   speakingTemplate?: SpeakingTemplate;
+  learnerLevel?: LearnerLevel;
+  errorCheck?: boolean;
   taskTitle: string;
   taskDescription?: string;
   studentMap: unknown;
   acceptedVocabulary: unknown;
 }, template = CONCEPT_EXPANSION_PROMPT_TEMPLATE): string {
-  return renderPromptTemplate(effectiveConceptExpansionTemplate(template), {
+  return renderPromptTemplate(effectiveConceptExpansionTemplate(template, input), {
     "task.title": input.taskTitle,
     "task.description": input.taskDescription?.trim() || "未提供活動簡介，請保守依主題與學生內容提出候選。",
     "student.conceptMapJson": JSON.stringify(input.studentMap),
@@ -230,13 +246,14 @@ export function conceptExpansionPrompt(input: {
 
 export function sentenceScaffoldPrompt(input: {
   speakingTemplate?: SpeakingTemplate;
+  learnerLevel?: LearnerLevel;
   taskTitle: string;
   finalConceptMap: unknown;
   studentSentences: string[];
   speakingOutline?: unknown;
 }, template = SENTENCE_SCAFFOLD_PROMPT_TEMPLATE): string {
   const parsedMap = conceptMapSchema.safeParse(input.finalConceptMap);
-  const base = renderPromptTemplate(effectiveSentenceScaffoldTemplate(template), {
+  const base = renderPromptTemplate(effectiveSentenceScaffoldTemplate(template, input.learnerLevel), {
     "task.title": input.taskTitle,
     "student.finalConceptMapJson": JSON.stringify(parsedMap.success ? conceptMapWithoutEnrichmentNotes(parsedMap.data) : input.finalConceptMap),
     "student.sentencesJson": JSON.stringify(
@@ -249,8 +266,9 @@ export function sentenceScaffoldPrompt(input: {
 
 export function effectiveSentenceScaffoldTemplate(
   template = SENTENCE_SCAFFOLD_PROMPT_TEMPLATE,
+  level?: LearnerLevel,
 ): string {
-  return `${template.trim()}\n\n${SENTENCE_SCAFFOLD_OUTPUT_CONTRACT}`;
+  return adaptToLearner(`${template.trim()}\n\n${SENTENCE_SCAFFOLD_OUTPUT_CONTRACT}`, level);
 }
 
 export function speechTranscriptionPrompt(
