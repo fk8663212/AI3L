@@ -15,11 +15,12 @@ export async function GET(request: Request) {
     const taskId = z.string().uuid().parse(params.get("taskId"));
     const report = await prePostReport(taskId);
     if (params.get("format") === "csv") {
+      const name = report.rows.some((row) => row.testMode) ? "ai3l-TEST-pre-post" : "ai3l-pre-post";
       // BOM so Excel opens the UTF-8 file with the right encoding.
       return new NextResponse(`﻿${prePostCsv(report.rows)}`, {
         headers: {
           "content-type": "text/csv; charset=utf-8",
-          "content-disposition": `attachment; filename="ai3l-pre-post-${Date.now()}.csv"`,
+          "content-disposition": `attachment; filename="${name}-${Date.now()}.csv"`,
           "cache-control": "no-store",
         },
       });

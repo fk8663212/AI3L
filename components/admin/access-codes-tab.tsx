@@ -4,6 +4,7 @@ import { Ban, CalendarClock, CheckCircle2, RefreshCw, Trash2, Users } from "luci
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MAX_CODE_BATCH, type AccessCodeStatus } from "@/lib/domain/access-codes";
 import { STAGES } from "@/lib/domain/stages";
+import { testLabel } from "@/lib/domain/default-task";
 import type { adminOverview } from "@/lib/services/admin-service";
 import { GROUP_IDS, groupName, type GroupId } from "@/lib/domain/experiment";
 import type { AccessCodeListItem, NewAccessCode } from "@/lib/services/access-code-service";
@@ -179,7 +180,7 @@ export function AccessCodesTab({
           >
             {tasksWithCodes.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.title} · v{item.version} · {item.status}
+                {testLabel(item.config)}{item.title} · v{item.version} · {item.status}
               </option>
             ))}
           </select>

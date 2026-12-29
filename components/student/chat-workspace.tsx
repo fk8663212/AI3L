@@ -1529,7 +1529,8 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
       flow: view.flow,
     },
   );
-  const remaining = checklist.filter((step) => !step.done).length;
+  const remaining = checklist.filter((step) => !step.done && !step.optional).length;
+  const recordingSkipped = checklist.some((step) => step.optional && !step.done);
   const isLastStage = currentDefinition.order === view.stages.length;
   const allDone = `${"零一二三四五六七"[view.stages.length]}個階段全部完成`;
   const teacherReview = teacherReviewSchema.safeParse(artifact(view, "posttest", "teacher_review")?.data);
@@ -1596,6 +1597,7 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
           </div>
           <StageStepper stages={view.stages} />
           <div className="app-bar-account">
+            {view.flow.testMode ? <span className="tag warning">測試模式</span> : null}
             <span>{studentLabel}</span>
             <button className="button secondary compact" type="button" onClick={signOut}>
               <LogOut size={15} aria-hidden="true" />
@@ -1612,7 +1614,7 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
                   <Check size={36} strokeWidth={2.6} aria-hidden="true" />
                 </span>
                 <h1>{allDone}！</h1>
-                <p>你的作品和錄音都已保存。可以登出並關閉這個頁面，下面可以回顧你的學習紀錄。</p>
+                <p>{view.flow.testMode ? "這是測試，流程已走完。" : "你的作品和錄音都已保存。"}可以登出並關閉這個頁面，下面可以回顧你的學習紀錄。</p>
                 <button className="button" type="button" onClick={signOut}>
                   <LogOut size={17} aria-hidden="true" />
                   登出
@@ -1678,7 +1680,9 @@ export function ChatWorkspace({ initialView }: { initialView: SessionView }) {
               ) : null}
               <div className={`gate-row ${view.gate.ok ? "ready" : ""}`}>
                 <span aria-live="polite">
-                  {view.gate.ok
+                  {view.gate.ok && recordingSkipped
+                    ? "測試模式：不錄音也可以繼續。"
+                    : view.gate.ok
                     ? isLastStage
                       ? "都完成了！可以提交後測。"
                       : "這個階段完成了！"

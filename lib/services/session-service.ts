@@ -177,6 +177,7 @@ export function evidenceForStage(
       resourceLogRequired: flow.shared.resourceLog,
       resourceLogReady: Boolean(resources),
       languageSupport: flow.modules.aiLanguage,
+      recordingOptional: flow.testMode,
     } : {}),
     speakingOutlineRequired: Boolean(speakingTemplate),
     speakingOutlineReady: Boolean(outlineReady),

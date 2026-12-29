@@ -57,6 +57,7 @@ export async function prePostReport(taskId: string) {
     sessionId: session.id,
     studentLabel: label,
     group: groupName(config, session.groupId),
+    testMode: config.testMode === true,
     completed: Boolean(session.completedAt),
     currentStage: session.currentStage,
     pre: measures(session.id, "pretest"),

@@ -29,6 +29,7 @@ export type AdminSessionListItem = {
   stages: Array<Pick<StageDefinition, "id" | "order" | "title">>;
   taskId: string;
   taskTitle: string;
+  testMode: boolean;
   currentStage: StageId;
   stageStatus: string;
   startedAt: string;
@@ -50,6 +51,7 @@ export type AdminSessionMeta = {
   studentLabel: string | null;
   group?: string | null;
   teacherReview?: boolean;
+  testMode?: boolean;
   /** This student's stages; all seven when the task has no groups. */
   stages?: StageDefinition[];
   taskId: string;
@@ -169,6 +171,7 @@ export async function listAdminSessions(
     items: rows.map(({ groupId, config, ...row }) => ({
       ...row,
       group: groupName(config, groupId),
+      testMode: config.testMode === true,
       stages: flowStages(studentFlow(config, groupId)).map(({ id, order, title }) => ({ id, order, title })),
       startedAt: row.startedAt.toISOString(),
       completedAt: row.completedAt?.toISOString() ?? null,
@@ -222,6 +225,7 @@ export async function getAdminSessionMeta(
     ...meta,
     group: groupName(config, groupId),
     teacherReview: flow.shared.teacherReview,
+    testMode: flow.testMode,
     stages: flowStages(flow),
     consentedAt: row.consentedAt?.toISOString() ?? null,
     startedAt: row.startedAt.toISOString(),

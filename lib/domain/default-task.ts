@@ -19,6 +19,8 @@ export type TaskConfig = {
   /** Two-group design; absent = every student takes the original stages. */
   experiment?: ExperimentConfig;
   learnerLevel?: LearnerLevel;
+  /** For trying out the flow: recordings are optional. Never for real data. */
+  testMode?: boolean;
   locale: "zh-TW";
   targetLanguage: "en";
   consentText: string;
@@ -26,6 +28,9 @@ export type TaskConfig = {
   stageConfig: Record<StageId, TaskStageConfig>;
   promptConfig: TaskPromptConfig;
 };
+
+/** Goes before a task's title wherever only plain text fits. */
+export const testLabel = (config: Pick<TaskConfig, "testMode">) => (config.testMode ? "【測試】" : "");
 
 const LEGACY_TYPED_SELF_CONCEPT_INSTRUCTION =
   "先不用 AI，整理至少三個概念，並寫出至少兩個概念之間的英文關係。";
@@ -94,6 +99,7 @@ export function normalizeTaskConfig(
     // A damaged design must fail loudly, not silently drop the groups.
     ...(config?.experiment ? { experiment: experimentSchema.parse(config.experiment) } : {}),
     ...(learnerLevel.success ? { learnerLevel: learnerLevel.data } : {}),
+    ...(config?.testMode === true ? { testMode: true } : {}),
     ...(config?.speakingTemplate ? { speakingTemplate: config.speakingTemplate } : {}),
     locale: config?.locale ?? DEFAULT_TASK_CONFIG.locale,
     targetLanguage:

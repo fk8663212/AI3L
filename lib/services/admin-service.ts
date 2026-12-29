@@ -345,6 +345,7 @@ export async function saveTaskDraft(input: {
   /** null removes the two-group design; undefined keeps what the draft has. */
   experiment?: ExperimentConfig | null;
   learnerLevel?: LearnerLevel;
+  testMode?: boolean;
   id?: string;
   title: string;
   slug?: string;
@@ -367,6 +368,7 @@ export async function saveTaskDraft(input: {
     speakingTemplate: speakingTemplateSelection(input.speakingTemplateId),
     experiment: input.experiment ?? undefined,
     learnerLevel: input.learnerLevel,
+    testMode: input.testMode,
     retentionDays: input.retentionDays,
     stageConfig: input.stageConfig,
     promptConfig: input.promptConfig,
@@ -388,6 +390,7 @@ export async function saveTaskDraft(input: {
       experiment: input.experiment === undefined
         ? current.config.experiment : config.experiment,
       learnerLevel: input.learnerLevel ?? current.config.learnerLevel,
+      testMode: input.testMode ?? current.config.testMode,
     });
     const duplicate = await db.query.tasks.findFirst({
       where: and(
@@ -494,7 +497,8 @@ export async function createTaskRevision(input: {
       provider: source.provider,
       modelId: source.modelId,
       promptVersion: input.promptVersion,
-      config: normalizeTaskConfig(source.config),
+      // A new version after a trial run is usually the real study.
+      config: normalizeTaskConfig({ ...source.config, testMode: false }),
       status: "draft",
     })
     .returning({ id: tasks.id });

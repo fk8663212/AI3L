@@ -106,6 +106,7 @@ const bodySchema = z.discriminatedUnion("action", [
     speakingTemplateId: speakingTemplateIdSchema.or(z.literal("legacy")).optional(),
     experiment: experimentSchema.nullable().optional(),
     learnerLevel: learnerLevelSchema.optional(),
+    testMode: z.boolean().optional(),
     id: z.string().uuid().optional(),
     title: z.string().min(2).max(180),
     slug: z.string().max(500).optional(),

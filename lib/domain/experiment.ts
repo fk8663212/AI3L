@@ -246,12 +246,15 @@ export type StudentFlow = {
   posttestSections: boolean;
   /** Part of a two-group design (uses the four-colour source marking). */
   experiment: boolean;
+  /** Recordings are optional: the task only tries out the flow. */
+  testMode: boolean;
   stageIds: StageId[];
 };
 
 type FlowSource = {
   experiment?: ExperimentConfig;
   learnerLevel?: LearnerLevel;
+  testMode?: boolean;
 };
 
 export function studentFlow(
@@ -259,6 +262,7 @@ export function studentFlow(
   groupId: string | null | undefined,
 ): StudentFlow {
   const learnerLevel = config.learnerLevel ?? "junior_high";
+  const testMode = config.testMode === true;
   if (!config.experiment) {
     return {
       modules: modules("scenarioDrawing", "aiExpansion", "aiLanguage"),
@@ -272,6 +276,7 @@ export function studentFlow(
       learnerLevel,
       posttestSections: true,
       experiment: false,
+      testMode,
       stageIds: STAGES.map((stage) => stage.id),
     };
   }
@@ -288,6 +293,7 @@ export function studentFlow(
     // appear only when both groups have them.
     posttestSections: GROUP_IDS.every((id) => groups[id].modules.aiLanguage),
     experiment: true,
+    testMode,
     stageIds: STAGES.map((stage) => stage.id).filter((id) =>
       id === "pretest"
         ? shared.pretest

@@ -44,6 +44,7 @@ import {
 import { STAGES, type StageId } from "@/lib/domain/stages";
 import { ExperimentSettings } from "@/components/admin/experiment-settings";
 import { EXPERIMENT_PRESETS, LEARNER_LEVELS, experimentProblem, type ExperimentConfig, type LearnerLevel } from "@/lib/domain/experiment";
+import { testLabel } from "@/lib/domain/default-task";
 import { csvCell } from "@/lib/domain/pre-post-report";
 import type { NewAccessCode } from "@/lib/services/access-code-service";
 import {
@@ -534,6 +535,7 @@ function TasksTab({
   );
   const [experiment, setExperiment] = useState<ExperimentConfig | null>(null);
   const [learnerLevel, setLearnerLevel] = useState<LearnerLevel>("junior_high");
+  const [testMode, setTestMode] = useState(false);
   const [message, setMessage] = useState("");
   const [formError, setFormError] = useState<{ fieldId: string; message: string } | null>(null);
   const [savingTask, setSavingTask] = useState(false);
@@ -558,6 +560,7 @@ function TasksTab({
     setEditingId(null);
     setExperiment(null);
     setLearnerLevel("junior_high");
+    setTestMode(false);
     setTitle("");
     setSlug("");
     setDescription("");
@@ -574,6 +577,7 @@ function TasksTab({
     setEditingId(task.id);
     setExperiment(task.config.experiment ? structuredClone(task.config.experiment) : null);
     setLearnerLevel(task.config.learnerLevel ?? "junior_high");
+    setTestMode(task.config.testMode === true);
     setTitle(task.title);
     setSlug(task.slug);
     setDescription(task.description);
@@ -635,6 +639,7 @@ function TasksTab({
       speakingTemplateId,
       experiment,
       learnerLevel,
+      testMode,
       retentionDays: 180,
       stageConfig,
       promptConfig,
@@ -796,6 +801,16 @@ function TasksTab({
             onLevelChange={setLearnerLevel}
           />
 
+          <label className={`experiment-check test-mode-option ${testMode ? "on" : ""}`}>
+            <input type="checkbox" checked={testMode} onChange={(event) => setTestMode(event.target.checked)} />
+            <span>
+              測試模式：不需錄音
+              <small>
+                只用來試走流程。學生不錄音也能走到完成，後台會標示「測試」。發布後不能更改；正式研究請建立下一版或新任務，測試模式會自動關閉。
+              </small>
+            </span>
+          </label>
+
           <div className="speaking-template-settings">
             <div className="field">
               <label htmlFor="task-speaking-template">講述架構模板</label>
@@ -936,7 +951,8 @@ function TasksTab({
             {data.tasks.map((task) => (
               <tr key={task.id}>
                 <td>
-                  <strong>{task.title}</strong>
+                  <strong>{task.title}</strong>{" "}
+                  {task.config.testMode ? <span className="tag warning">測試</span> : null}
                   <br />
                   <small>{task.slug}</small>
                   <br /><small>{speakingTemplateLabel(task.config.speakingTemplate)}</small>
@@ -1235,7 +1251,7 @@ function PromptAuditTab({ data }: { data: Overview }) {
             >
               {data.tasks.map((item) => (
                 <option value={item.id} key={item.id}>
-                  {item.title} · v{item.version} · {item.status}
+                  {testLabel(item.config)}{item.title} · v{item.version} · {item.status}
                 </option>
               ))}
             </select>
@@ -1562,7 +1578,7 @@ function ResearchTab({
             <option value="">全部任務</option>
             {data.tasks.map((task) => (
               <option value={task.id} key={task.id}>
-                {task.title}
+                {testLabel(task.config)}{task.title}
               </option>
             ))}
           </select>
@@ -1596,7 +1612,10 @@ function ResearchTab({
               <tr key={session.id}>
                 <td>{session.studentLabel ?? "未命名"}</td>
                 <td>{session.group ?? "—"}</td>
-                <td>{session.taskTitle}</td>
+                <td>
+                  {session.taskTitle}{" "}
+                  {session.testMode ? <span className="tag warning">測試</span> : null}
+                </td>
                 <td>
                   <code>{session.id.slice(0, 12)}</code>
                 </td>

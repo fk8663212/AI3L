@@ -3807,7 +3807,7 @@ button {
     padding: 12px 16px;
   }
 
-  .app-bar-account > span {
+  .app-bar-account > span:not(.tag) {
     display: none;
   }
 
@@ -4947,6 +4947,9 @@ button {
 .experiment-modules thead .input { min-width: 170px; }
 .experiment-check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
 .experiment-check input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; }
+.test-mode-option { margin: 4px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; font-weight: 700; }
+.test-mode-option.on { border-color: #b78103; background: #fff8db; }
+.test-mode-option small { display: block; color: var(--ink-soft); font-weight: 400; line-height: 1.6; }
 .experiment-shared, .experiment-flows { display: grid; gap: 12px; }
 .experiment-shared-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px 20px; }
 .experiment-flows > div { display: flex; gap: 12px; align-items: flex-start; }

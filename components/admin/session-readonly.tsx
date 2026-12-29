@@ -584,7 +584,10 @@ function SessionMetadata({ session }: { session: AdminSessionMeta }) {
       ) : null}
       <div>
         <span>任務</span>
-        <strong>{session.taskTitle}</strong>
+        <strong>
+          {session.taskTitle}{" "}
+          {session.testMode ? <span className="tag warning">測試</span> : null}
+        </strong>
       </div>
       <div>
         <span>目前階段</span>

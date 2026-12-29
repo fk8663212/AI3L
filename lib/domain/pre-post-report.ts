@@ -11,6 +11,8 @@ export type PrePostRow = {
   studentLabel: string | null;
   /** Experiment group, e.g. "G1 自主資源查閱"; null without a design. */
   group?: string | null;
+  /** From a test-mode task: not research data. */
+  testMode?: boolean;
   completed: boolean;
   currentStage: string;
   pre: SpeechMeasures;
@@ -129,6 +131,7 @@ export function prePostCsv(rows: PrePostRow[]): string {
       `change_${measure}`,
     ]),
     "group",
+    "test_mode",
   ];
   const lines = rows.map((row) =>
     [
@@ -142,6 +145,7 @@ export function prePostCsv(rows: PrePostRow[]): string {
         return [pre, post, pre === null || post === null ? null : round2(post - pre)];
       }),
       row.group,
+      row.testMode === true,
     ]
       .map(csvCell)
       .join(","),

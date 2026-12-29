@@ -10,6 +10,7 @@ import {
   type summarizeByGroup,
 } from "@/lib/domain/pre-post-report";
 import { STAGES } from "@/lib/domain/stages";
+import { testLabel } from "@/lib/domain/default-task";
 import type { adminOverview } from "@/lib/services/admin-service";
 import type { RecordingAnalysisIssue } from "@/lib/services/recording-service";
 import type { RetentionExpiredSession } from "@/lib/services/participant-data-service";
@@ -235,7 +236,7 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
           >
             {tasks.map((task) => (
               <option key={task.id} value={task.id}>
-                {task.title} · v{task.version}
+                {testLabel(task.config)}{task.title} · v{task.version}
               </option>
             ))}
           </select>
@@ -248,6 +249,9 @@ export function PrePostReportPanel({ data }: { data: Overview }) {
         </div>
       </div>
       {report.error ? <div className="error-banner">{report.error}</div> : null}
+      {tasks.find((task) => task.id === taskId)?.config.testMode ? (
+        <div className="info-banner">這是測試模式的任務，錄音可能從缺，請勿當成研究資料。</div>
+      ) : null}
       {!tasks.length ? <p style={{ margin: 0 }}>尚無已發布的任務。</p> : null}
       {report.data ? (
         <>

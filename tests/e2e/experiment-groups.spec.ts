@@ -50,8 +50,8 @@ test.describe("two-group experiments", () => {
     await context.addCookies([{ name, value, url: baseURL, httpOnly: true, sameSite: "Lax" }]);
   }
 
-  async function student(group: GroupId, stage: StageId, completed = false) {
-    const config = { ...DEFAULT_TASK_CONFIG, learnerLevel: "university", experiment: experimentFromPreset("A") };
+  async function student(group: GroupId, stage: StageId, completed = false, testMode = false) {
+    const config = { ...DEFAULT_TASK_CONFIG, ...(testMode ? { testMode } : {}), learnerLevel: "university", experiment: experimentFromPreset("A") };
     const task = (await db.query("insert into tasks(slug,title,description,status,provider,model_id,config,published_at) values($1,$2,'Synthetic experiment only','published','google','synthetic-test',$3,now()) returning id", [`exp-${randomUUID()}`, title, config])).rows[0].id;
     const code = (await db.query("insert into access_codes(task_id,code_hash,group_id) values($1,$2,$3) returning id", [task, randomUUID(), group])).rows[0].id;
     const session = (await db.query("insert into student_sessions(task_id,access_code_id,group_id,current_stage,consented_at,consent_version,completed_at) values($1,$2,$3,$4,now(),'test',$5) returning id", [task, code, group, stage, completed ? new Date() : null])).rows[0].id as string;
@@ -89,6 +89,10 @@ test.describe("two-group experiments", () => {
     await expect(page.getByLabel("G1：AI 疑誤標示")).toBeDisabled();
     await expect(page.getByRole("list", { name: "G1 的階段" }).getByRole("listitem")).toHaveCount(5);
     await page.getByLabel("G2：AI 英文詞彙與句型").uncheck();
+    const testMode = page.getByRole("checkbox", { name: /^測試模式：不需錄音/ });
+    await expect(testMode).not.toBeChecked();
+    await testMode.check();
+    await page.locator(".test-mode-option").screenshot({ path: info.outputPath("test-mode-option.png") });
     await expect(plan).toHaveValue("custom");
     await noSidewaysScroll(page);
     // Nothing may stick out of the card; only the module table scrolls inside.
@@ -104,8 +108,25 @@ test.describe("two-group experiments", () => {
     const saved = async () => (await db.query("select config from tasks where title=$1", [title])).rows[0]?.config;
     await expect.poll(saved).toMatchObject({
       learnerLevel: "university",
+      testMode: true,
       experiment: { preset: "custom", groups: { G2: { modules: { aiExpansion: true, aiLanguage: false } } } },
     });
+    await expect(page.getByRole("row").filter({ hasText: title }).getByText("測試", { exact: true })).toBeVisible();
+  });
+
+  test("test mode finishes the last stage without a recording", async ({ page, context, baseURL }, info) => {
+    const session = await student("G1", "posttest", false, true);
+    await signIn(context, baseURL!, "ai3l_student", { role: "student", sessionId: session });
+    await page.goto("/learn");
+    await expect(page.getByText("測試模式", { exact: true })).toBeVisible();
+    await expect(page.getByText("測試模式：不錄音也可以繼續。")).toBeVisible();
+    await noSidewaysScroll(page);
+    await page.screenshot({ path: info.outputPath("test-mode.png") });
+    await expect(async () => {
+      await page.getByRole("button", { name: "提交並完成", exact: true }).click({ timeout: 1000 });
+      await expect(page.getByRole("heading", { name: "五個階段全部完成！" })).toBeVisible({ timeout: 5000 });
+    }).toPass();
+    await expect(page.getByText("這是測試，流程已走完。")).toBeVisible();
   });
 
   test("the control group extends its map without any AI suggestion", async ({ page, context, baseURL }, info) => {

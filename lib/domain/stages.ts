@@ -109,6 +109,8 @@ export type GateEvidence = {
   resourceLogRequired?: boolean;
   resourceLogReady?: boolean;
   languageSupport?: boolean;
+  /** Test mode: a stage may be finished without its recording. */
+  recordingOptional?: boolean;
 };
 
 export type StageGateResult = {
@@ -141,7 +143,7 @@ export function evaluateStageGate(
   switch (stage) {
     case "pretest":
     case "posttest":
-      return evidence.audioCount >= 1
+      return evidence.audioCount >= 1 || evidence.recordingOptional
         ? ok()
         : {
             ok: false,
@@ -235,7 +237,7 @@ export function evaluateStageGate(
           message: "請先完成至少三個自己的英文句子。",
         };
       }
-      return evidence.audioCount >= 1
+      return evidence.audioCount >= 1 || evidence.recordingOptional
         ? ok()
         : {
             ok: false,

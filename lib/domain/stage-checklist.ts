@@ -4,7 +4,7 @@ import { selfDirectedStage, type StudentFlow } from "@/lib/domain/experiment";
 import type { StageId } from "@/lib/domain/stages";
 import type { SpeakingTemplate } from "@/lib/domain/speaking-templates";
 
-export type ChecklistStep = { label: string; done: boolean };
+export type ChecklistStep = { label: string; done: boolean; optional?: boolean };
 
 type ArtifactLike = {
   id?: string;
@@ -36,6 +36,12 @@ export function stageChecklist(
       ? `${recording.minimumSeconds}–${recording.maximumSeconds} 秒`
       : "";
 
+  // Test mode: the recording stays on the list, but nothing waits for it.
+  const recordingStep = (label: string): ChecklistStep => ({
+    label: recording.flow?.testMode ? `${label}（測試模式可跳過）` : label,
+    done: has("audio"),
+    ...(recording.flow?.testMode ? { optional: true } : {}),
+  });
   const alone = Boolean(recording.flow && selfDirectedStage(recording.flow, stage));
   const resources = recording.flow?.shared.resourceLog
     ? [{ label: "記下你查閱的資料", done: has("resource_log", "ai_concept_map") }]
@@ -46,7 +52,7 @@ export function stageChecklist(
   switch (stage) {
     case "pretest":
     case "posttest":
-      return [{ label: `錄一段${range ? ` ${range}的` : ""}英文口說`, done: has("audio") }];
+      return [recordingStep(`錄一段${range ? ` ${range}的` : ""}英文口說`)];
     case "visualization":
       return [
         { label: "上傳你的手繪情境圖", done: has("image") },
@@ -99,7 +105,7 @@ export function stageChecklist(
       if (alone) {
         return [
           { label: "寫下並保存至少 3 個自己的英文句子", done: count(find("sentences")?.data.sentences) >= 3 },
-          { label: "錄一段口說練習", done: has("audio") },
+          recordingStep("錄一段口說練習"),
         ];
       }
       const map = conceptMapSchema.safeParse(find("concept_decisions", "ai_concept_map")?.data.accepted);
@@ -112,7 +118,7 @@ export function stageChecklist(
           done: count(find("sentences")?.data.sentences) >= 3,
         },
         { label: hasOutline ? "取得與目前講述段落相符的提示" : "取得分級提示", done: hintsCurrent },
-        { label: "錄一段口說練習", done: has("audio") },
+        recordingStep("錄一段口說練習"),
       ];
     }
   }

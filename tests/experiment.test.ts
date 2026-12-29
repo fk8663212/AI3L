@@ -16,8 +16,9 @@ import {
   withModule,
 } from "@/lib/domain/experiment";
 import { applyFeedbackDecisions, usableFeedback, type MapFeedback } from "@/lib/domain/map-feedback";
-import { summarizeByGroup } from "@/lib/domain/pre-post-report";
-import { POSTTEST_REFERENCE_INSTRUCTION, STAGE_IDS } from "@/lib/domain/stages";
+import { prePostCsv, summarizeByGroup } from "@/lib/domain/pre-post-report";
+import { stageChecklist } from "@/lib/domain/stage-checklist";
+import { evaluateStageGate, POSTTEST_REFERENCE_INSTRUCTION, STAGE_IDS } from "@/lib/domain/stages";
 import { teacherReviewProblem } from "@/lib/domain/teacher-review";
 
 const flowOf = (preset: "A" | "B" | "C", group: "G1" | "G2") =>
@@ -98,6 +99,47 @@ describe("equal posttest conditions", () => {
     expect(text("G1")).toBe(text("G2"));
     expect(text("G1")).toContain("不提供概念圖");
     expect(flowInstruction(studentFlow({ experiment }, "G1"), "posttest", "老師自訂的說明", experiment)).toBe("老師自訂的說明");
+  });
+});
+
+describe("test mode", () => {
+  const nothing = {
+    audioCount: 0, imageCount: 0, selfLabelCount: 0, pendingVocabularyDecisions: 0, pendingConceptDecisions: 0,
+    sentenceCount: 0, aiOutputReady: false, annotatedImageReady: false,
+  };
+
+  it("is off unless the teacher turned it on", () => {
+    expect(studentFlow({}, null).testMode).toBe(false);
+    expect(normalizeTaskConfig(DEFAULT_TASK_CONFIG).testMode).toBeUndefined();
+    expect(normalizeTaskConfig({ ...DEFAULT_TASK_CONFIG, testMode: "yes" as never }).testMode).toBeUndefined();
+    expect(normalizeTaskConfig({ ...DEFAULT_TASK_CONFIG, testMode: true }).testMode).toBe(true);
+    expect(evaluateStageGate("posttest", nothing).code).toBe("AUDIO_REQUIRED");
+  });
+
+  it("waives the recording and nothing else", () => {
+    const evidence = { ...nothing, recordingOptional: true };
+    expect(evaluateStageGate("pretest", evidence).ok).toBe(true);
+    expect(evaluateStageGate("posttest", evidence).ok).toBe(true);
+    expect(evaluateStageGate("visualization", evidence).code).toBe("IMAGE_REQUIRED");
+    expect(evaluateStageGate("self_concept_map", evidence).code).toBe("CONCEPT_MAP_REQUIRED");
+    expect(evaluateStageGate("sentence_scaffold", { ...evidence, aiOutputReady: true }).code).toBe("SENTENCES_REQUIRED");
+    expect(evaluateStageGate("sentence_scaffold", { ...evidence, aiOutputReady: true, sentenceCount: 3 }).ok).toBe(true);
+  });
+
+  it("marks the recording as optional on the student's list", () => {
+    const steps = (testMode: boolean) => stageChecklist("pretest", [], { flow: studentFlow({ testMode }, null) });
+    expect(steps(true)[0]).toMatchObject({ done: false, optional: true });
+    expect(steps(true)[0].label).toContain("測試模式可跳過");
+    expect(steps(false)[0].optional).toBeUndefined();
+  });
+
+  it("marks test rows in the report file", () => {
+    const none = { durationSeconds: null, wordCount: null, wordsPerMinute: null, contentUnits: null, pauseCount: null };
+    const row = { sessionId: "s", studentLabel: null, completed: true, currentStage: "posttest", pre: none, post: none };
+    const lines = prePostCsv([{ ...row, testMode: true }, row]).split("\r\n");
+    expect(lines[0].endsWith("group,test_mode")).toBe(true);
+    expect(lines[1].endsWith(",true")).toBe(true);
+    expect(lines[2].endsWith(",false")).toBe(true);
   });
 });
 

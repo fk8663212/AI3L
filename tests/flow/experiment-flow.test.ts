@@ -51,7 +51,7 @@ import { experimentFromPreset, type ExperimentConfig, type GroupId } from "@/lib
 import { speakingTemplateSelection } from "@/lib/domain/speaking-templates";
 import type { StageId } from "@/lib/domain/stages";
 import { encryptSecret, hashAccessCode } from "@/lib/security/crypto";
-import { exportResearchData, overrideSessionStage, saveTaskDraft } from "@/lib/services/admin-service";
+import { createTaskRevision, exportResearchData, overrideSessionStage, saveTaskDraft } from "@/lib/services/admin-service";
 import { generateAccessCodes, listAccessCodes } from "@/lib/services/access-code-service";
 import { getAdminSessionLearningRecord, listAdminSessions } from "@/lib/services/admin-session-service";
 import { prePostReport } from "@/lib/services/report-service";
@@ -357,6 +357,67 @@ describe("shared settings", () => {
     expect(versions).toHaveLength(2);
     const seen = (await view()).artifacts.filter((item) => item.type === "teacher_review");
     expect(seen.map((item) => item.data.note)).toEqual(["第二版"]);
+  });
+});
+
+describe("test mode", () => {
+  const sentences = { action: "save_sentences", sentences: ["One one.", "Two two.", "Three three."], hintLevel: 0 };
+
+  it("lets the control group finish without a single recording", async () => {
+    const task = await newTask(experimentFromPreset("A"), { testMode: true });
+    await signIn(task.id, "G1");
+    expect((await complete()).status).toBe(200);
+    // Everything but the recording is still required.
+    expect((await complete()).code).toBe("GATE_NOT_MET");
+    await upload("self_concept_map");
+    await complete();
+    await upload("ai_concept_map");
+    await confirmTranscription();
+    await act({ action: "save_resource_log", entries: ["課本"] });
+    await complete();
+    expect((await complete()).code).toBe("GATE_NOT_MET");
+    await act({ ...sentences, idempotencyKey: randomUUID() });
+    expect((await complete()).status).toBe(200);
+    expect((await complete()).status).toBe(200);
+    const done = await view();
+    expect(done.session.completed).toBe(true);
+    expect(done.artifacts.some((item) => item.type === "audio")).toBe(false);
+    expect((await listAdminSessions({ taskId: task.id })).items[0].testMode).toBe(true);
+    expect((await getAdminSessionLearningRecord(done.session.id)).session.testMode).toBe(true);
+    expect((await prePostReport(task.id)).rows[0]).toMatchObject({ testMode: true, completed: true });
+  });
+
+  it("still accepts a recording", async () => {
+    const task = await newTask(experimentFromPreset("A"), { testMode: true });
+    await signIn(task.id, "G2");
+    await record("pretest");
+    expect((await complete()).status).toBe(200);
+  });
+
+  it("keeps the recording required in every other task", async () => {
+    const task = await newTask(experimentFromPreset("A"));
+    await signIn(task.id, "G1");
+    expect((await complete()).code).toBe("GATE_NOT_MET");
+    expect((await listAdminSessions({ taskId: task.id })).items[0].testMode).toBe(false);
+  });
+
+  it("is saved with the draft and off again in the next version", async () => {
+    const draft = {
+      title: "Trial", description: "A trial run used by the tests.", provider: "google" as const, modelId: "gemini-test",
+      promptVersion: "1.0.0", retentionDays: 180, stageConfig: DEFAULT_TASK_CONFIG.stageConfig, promptConfig: DEFAULT_TASK_CONFIG.promptConfig,
+    };
+    const saved = async (taskId: string) => (await getDb().query.tasks.findFirst({ where: eq(tasks.id, taskId) }))!.config;
+    const id = await saveTaskDraft({ ...draft, testMode: true });
+    expect((await saved(id)).testMode).toBe(true);
+    await saveTaskDraft({ ...draft, id });
+    expect((await saved(id)).testMode).toBe(true);
+    await saveTaskDraft({ ...draft, id, testMode: false });
+    expect((await saved(id)).testMode).toBeUndefined();
+
+    const task = await newTask(experimentFromPreset("A"), { testMode: true });
+    const revision = await createTaskRevision({ taskId: task.id, promptVersion: "1.0.1" });
+    expect((await saved(revision.id)).testMode).toBeUndefined();
+    expect((await saved(revision.id)).experiment).toEqual(experimentFromPreset("A"));
   });
 });
 
