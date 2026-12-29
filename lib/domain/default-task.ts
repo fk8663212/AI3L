@@ -45,7 +45,7 @@ export const DEFAULT_TASK_CONFIG: TaskConfig = {
   stageConfig: {
     pretest: {
       instruction:
-        "請用英文描述你在大稻埕年貨市場看到或經歷的事情。先說出目前想得到的內容，不需要擔心文法。",
+        "請用英文描述本次任務中你觀察到的場景與經驗。先說你目前想得到的內容，不需要擔心文法。",
       minimumRecordingSeconds: 30,
       maximumRecordingSeconds: 120,
     },
@@ -157,5 +157,15 @@ export const DEFAULT_TASK = {
     "以手繪、概念圖與 AI 鷹架，將大稻埕年貨市場經驗轉化為可表達的英語敘事。",
   provider: "google" as const,
   modelId: "gemini-3.6-flash",
-  config: DEFAULT_TASK_CONFIG,
+  config: {
+    ...DEFAULT_TASK_CONFIG,
+    stageConfig: {
+      ...DEFAULT_TASK_CONFIG.stageConfig,
+      pretest: {
+        ...DEFAULT_TASK_CONFIG.stageConfig.pretest,
+        instruction:
+          "請用英文描述你在大稻埕年貨市場看到或經歷的事情。先說出目前想得到的內容，不需要擔心文法。",
+      },
+    },
+  } satisfies TaskConfig,
 };

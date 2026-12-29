@@ -370,6 +370,8 @@ export function flowInstruction(
   stage: StageId,
   instruction: string,
   experiment?: ExperimentConfig,
+  /** The student's own reference has no sections to switch between. */
+  singleMap = false,
 ): string {
   if (experiment && selfDirectedStage(flow, stage)) {
     return experiment.selfDirectedInstructions[stage as SelfDirectedStageId];
@@ -377,7 +379,7 @@ export function flowInstruction(
   // Only the built-in text is adapted; a teacher's own wording is kept.
   if (stage === "posttest" && instruction === POSTTEST_REFERENCE_INSTRUCTION) {
     if (!flow.shared.posttestMap) return POSTTEST_NO_MAP_INSTRUCTION;
-    if (!flow.posttestSections) return POSTTEST_SINGLE_MAP_INSTRUCTION;
+    if (!flow.posttestSections || singleMap) return POSTTEST_SINGLE_MAP_INSTRUCTION;
   }
   return instruction;
 }

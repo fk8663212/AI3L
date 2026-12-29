@@ -71,6 +71,14 @@ export const CONCEPT_MAP_OUTPUT_CONTRACT = `
 學生原始概念來源是隨請求附上的手繪概念圖圖片；必須先讀取圖片中的節點、方向連線與關係詞，無法辨識時應保守處理，不得假設學生輸入了未出現的概念。
 輸出必須是一張可單獨閱讀的新概念圖，而不是詞彙清單：至少包含 3 個 nodes、2 條有方向且有中英文關係詞的 edges；每條 edge 的 from/to 必須對應輸出的 node id，並清楚標示 student 或 ai 來源。
 
+【學生原文逐字保留】
+source 為 student 的項目是研究資料，代表學生自己寫的字，優先於其他任何要求（包括「英文必須自然」與程度設定）：
+- labelEn、relationEn 逐字照抄圖上的英文，保留原本的拼字、文法、時態、單複數與大小寫錯誤；不可換成同義詞、不可潤飾或補字。例如圖上寫 needs 就輸出 needs（不可寫成 requires），圖上寫 he go 就輸出 he go。
+- 圖上有中文時照抄到 labelZh、relationZh；圖上沒有中文時才由你翻譯。圖上只有中文時，labelEn、relationEn 才由你翻譯。
+- 連線的起點、終點與方向依照原圖，不可更改。連線上沒有寫關係詞時，由你建議關係詞，該 edge 的 source 必須是 "ai"。
+- 不要為了修正或換個說法，另外新增意思相同的 node 或 edge。
+輸出前，請逐一對照圖片，確認每個 student 項目的英文和圖上寫的完全相同。
+
 【活動背景與知識補述】
 活動主題：{{task.title}}
 老師提供的活動簡介：{{task.description}}

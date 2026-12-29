@@ -24,6 +24,7 @@ import {
   type SpeakingSection,
 } from "@/lib/domain/speaking-outline";
 import type { SessionView } from "@/lib/services/session-service";
+import { hasOwnChinese } from "@/lib/domain/bilingual";
 import { ConceptMapCard } from "@/components/student/concept-map-card";
 import {
   SPEAKING_TEMPLATES,
@@ -378,7 +379,7 @@ export function MacroMicroCard({
                             })
                           }
                         />
-                        {node.labelZh} · {node.labelEn}
+                        {hasOwnChinese(node.labelEn, node.labelZh) ? `${node.labelZh} · ${node.labelEn}` : node.labelEn}
                       </label>
                     ))}
                   </fieldset>
@@ -479,7 +480,7 @@ export function PosttestReferencePanel({ view }: { view: SessionView }) {
   return (
     <section className="posttest-reference" aria-label="最後錄音的概念圖參考">
       <div className="info-banner">
-        這是你最後確認的概念圖。可切換段落查看細節，錄音時請用自己的句子表達。
+        這是你最後確認的概念圖。{reference.outline ? "可切換段落查看細節，" : ""}錄音時請用自己的句子表達。
       </div>
       {trackingError ? <p className="error-banner" role="status">{trackingError}</p> : null}
       {reference.outline ? (

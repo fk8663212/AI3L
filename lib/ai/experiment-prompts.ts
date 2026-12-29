@@ -35,7 +35,7 @@ export function promptConfigForLearner(
 export const MAP_FEEDBACK_CONTRACT = `
 【疑誤標示】
 另外檢查學生原始概念與關係（source 為 student 的 nodes 與 edges），在 feedback 陣列列出最多 ${MAX_MAP_FEEDBACK} 項需要學生查證的地方；沒有就回傳空陣列，不為湊數新增。
-- 學生原有的 node／edge 必須照原意保留在圖中，不可直接改寫或刪除；問題只寫在 feedback。
+- 學生原有的 node／edge 必須逐字保留在圖中，不可直接改寫或刪除，拼字或文法錯誤也一樣；問題只寫在 feedback。
 - targetId：該學生 node 或 edge 的 id。每個項目最多一則。
 - kind：有學科依據認為不正確、過度概括或方向錯誤時用 possible_error；資訊不足、需補充條件或情境才能判斷時用 needs_clarification。不能因為學生沒寫出某項知識就判定為錯誤。
 - reasonZh：說明理由與可以查核的方向；questionZh：請學生查證或補充的問題。

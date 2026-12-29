@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { ConceptMap } from "@/lib/ai/schemas";
+import { bilingual } from "@/lib/domain/bilingual";
 import {
   VERDICTS,
   teacherReviewProblem,
@@ -36,7 +37,7 @@ export function TeacherReviewForm({
 
   const label = (id: string) => map.nodes.find((node) => node.id === id)?.labelEn ?? id;
   const rows = [
-    ...map.nodes.map((node) => ({ id: node.id, source: node.source, text: `${node.labelEn} · ${node.labelZh}` })),
+    ...map.nodes.map((node) => ({ id: node.id, source: node.source, text: bilingual(node.labelEn, node.labelZh) })),
     ...map.edges.map((edge) => ({
       id: edge.id,
       source: edge.source,

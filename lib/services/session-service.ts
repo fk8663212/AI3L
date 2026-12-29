@@ -32,6 +32,7 @@ import {
 } from "@/lib/domain/default-task";
 import { withRecordingAnalysisStatus } from "@/lib/domain/recordings";
 import { POSTTEST_REFERENCE_POLICY, posttestInstructionForReference, posttestReferenceFromArtifacts, type PosttestReference } from "@/lib/domain/posttest-reference";
+import { instructionsForLevel } from "@/lib/domain/learner-instructions";
 import { ApiError } from "@/lib/security/request";
 
 export type ArtifactView = {
@@ -395,14 +396,18 @@ export async function getSessionView(
           row.supersededAt === null,
       ),
     );
+  const levelStageConfig = flow.learnerLevel === "university"
+    ? instructionsForLevel(normalizedConfig.stageConfig, "university")
+    : normalizedConfig.stageConfig;
+  const singleMap = Boolean(posttestReference && !posttestReference.outline);
   const stageConfig = Object.fromEntries(
-    Object.entries(normalizedConfig.stageConfig).map(([id, config]) => {
+    Object.entries(levelStageConfig).map(([id, config]) => {
       const instruction = id === "posttest" && posttestReference
         ? posttestInstructionForReference(config.instruction)
         : config.instruction;
       return [id, {
         ...config,
-        instruction: flowInstruction(flow, id as StageId, instruction, normalizedConfig.experiment),
+        instruction: flowInstruction(flow, id as StageId, instruction, normalizedConfig.experiment, singleMap),
       }];
     }),
   ) as TaskConfig["stageConfig"];

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, type ReactNode, type Ref } from "react";
 import type { ConceptMap } from "@/lib/ai/schemas";
+import { hasOwnChinese } from "@/lib/domain/bilingual";
 import { FEEDBACK_KIND_LABELS, type MapFeedback } from "@/lib/domain/map-feedback";
 
 export type PositionedNode = ConceptMap["nodes"][number] & {
@@ -218,7 +219,7 @@ export function ConceptMapCard({
                 style={{ left: `${node.x}%`, top: `${node.y}%` }}
               >
                 <strong>{node.labelEn}</strong>
-                <small>{node.labelZh}</small>
+                {hasOwnChinese(node.labelEn, node.labelZh) ? <small>{node.labelZh}</small> : null}
                 {node.source === "ai" ? <em>{node.enrichment
                   ? node.enrichment.confirmedByStudent ? "AI 補述・學生保留" : "AI 補述・待確認"
                   : "AI 新增"}</em> : null}

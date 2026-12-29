@@ -94,6 +94,8 @@ test.describe("two-group experiments", () => {
     await testMode.check();
     await page.locator(".test-mode-option").screenshot({ path: info.outputPath("test-mode-option.png") });
     await expect(plan).toHaveValue("custom");
+    // Built-in instructions follow the learner level, also after a template change.
+    await page.getByLabel("講述架構模板").selectOption("chronological");
     await noSidewaysScroll(page);
     // Nothing may stick out of the card; only the module table scrolls inside.
     expect(await page.locator(".experiment-settings").evaluate((card) =>
@@ -109,6 +111,8 @@ test.describe("two-group experiments", () => {
     await expect.poll(saved).toMatchObject({
       learnerLevel: "university",
       testMode: true,
+      speakingTemplate: { id: "chronological" },
+      stageConfig: { pretest: { instruction: expect.stringContaining("你目前所知道的過程或發展") }, ai_concept_map: { instruction: expect.not.stringContaining("做過") } },
       experiment: { preset: "custom", groups: { G2: { modules: { aiExpansion: true, aiLanguage: false } } } },
     });
     await expect(page.getByRole("row").filter({ hasText: title }).getByText("測試", { exact: true })).toBeVisible();
@@ -181,6 +185,18 @@ test.describe("two-group experiments", () => {
     await expect(page.getByRole("button", { name: "已保存", exact: true })).toBeVisible();
     await expect(page.getByText(/提示/)).toHaveCount(0);
     await noSidewaysScroll(page);
+  });
+
+  test("the posttest shows one map, with English-only concepts written once", async ({ page, context, baseURL }, info) => {
+    const session = await student("G1", "posttest");
+    const nodes = transcribed.nodes.map((node) => ({ ...node, labelZh: node.labelEn }));
+    await artifact(session, "ai_concept_map", "concept_decisions", { accepted: { ...transcribed, nodes }, pending: [], rejectedIds: [] });
+    await signIn(context, baseURL!, "ai3l_student", { role: "student", sessionId: session });
+    await page.goto("/learn");
+    await expect(page.getByRole("img", { name: "我確認後的完整概念圖" }).getByText("plants", { exact: true })).toHaveCount(1);
+    await expect(page.getByText(/切換|段落/)).toHaveCount(0);
+    await noSidewaysScroll(page);
+    await page.screenshot({ path: info.outputPath("posttest-map.png") });
   });
 
   test("the teacher checks the finished map and the student sees the result", async ({ page, context, baseURL }, info) => {

@@ -614,6 +614,7 @@ describe("Macro / Micro in the real student flow", () => {
     await getDb().update(artifacts).set({ data: { ...decisions!.data, accepted: changed } }).where(eq(artifacts.id, decisions!.id));
     ai.generate.mockClear();
     expect((await current()).posttestReference).toMatchObject({ map: changed, outline: null, outlineArtifactId: null });
+    expect((await current()).task.config.stageConfig.posttest.instruction).not.toContain("切換");
     expect((await act({ action: "posttest_reference_navigation", mode: "single", idempotencyKey: randomUUID() })).status).toBe(200);
     expect((await act({ action: "posttest_reference_navigation", mode: "macro_micro", sectionId: "story", idempotencyKey: randomUUID() })).status).toBe(400);
     await getDb().update(artifacts).set({ data: { ...decisions!.data, accepted: changed, pending: [{ id: "not-reviewed" }] } }).where(eq(artifacts.id, decisions!.id));

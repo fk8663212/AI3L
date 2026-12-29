@@ -44,6 +44,7 @@ import {
 import { STAGES, type StageId } from "@/lib/domain/stages";
 import { ExperimentSettings } from "@/components/admin/experiment-settings";
 import { EXPERIMENT_PRESETS, LEARNER_LEVELS, experimentProblem, type ExperimentConfig, type LearnerLevel } from "@/lib/domain/experiment";
+import { instructionsForLevel } from "@/lib/domain/learner-instructions";
 import { testLabel } from "@/lib/domain/default-task";
 import { csvCell } from "@/lib/domain/pre-post-report";
 import type { NewAccessCode } from "@/lib/services/access-code-service";
@@ -798,7 +799,10 @@ function TasksTab({
             experiment={experiment}
             learnerLevel={learnerLevel}
             onChange={setExperiment}
-            onLevelChange={setLearnerLevel}
+            onLevelChange={(level) => {
+              setLearnerLevel(level);
+              setStageConfig((current) => instructionsForLevel(current, level));
+            }}
           />
 
           <label className={`experiment-check test-mode-option ${testMode ? "on" : ""}`}>
@@ -821,7 +825,7 @@ function TasksTab({
                     const previous = speakingTemplateId === "legacy"
                       ? Object.fromEntries(STAGES.map(({ id }) => [id, data.taskDefaults.stageConfig[id].instruction])) as Record<StageId, string>
                       : speakingTemplateInstructions(speakingTemplateId);
-                    setStageConfig((current) => applySpeakingTemplateInstructions(current, next, previous));
+                    setStageConfig((current) => instructionsForLevel(applySpeakingTemplateInstructions(instructionsForLevel(current, "junior_high"), next, previous), learnerLevel));
                     setPromptConfig((current) => promptConfigForSpeakingTemplate(current, speakingTemplateSelection(next)));
                   }
                   setSpeakingTemplateId(next);
@@ -841,7 +845,7 @@ function TasksTab({
               {speakingTemplateId === "problem_solution" ? <small>只有因果資料時不硬加解法；缺少依據會提醒補充，並區分可能原因、已確認原因、預期成效與實際結果。</small> : null}
               <button className="button secondary" type="button" onClick={() => {
                 if (window.confirm("套用會取代目前七個階段的說明。要套用這個模板的預設說明嗎？")) {
-                  setStageConfig((current) => applySpeakingTemplateInstructions(current, speakingTemplateId));
+                  setStageConfig((current) => instructionsForLevel(applySpeakingTemplateInstructions(current, speakingTemplateId), learnerLevel));
                 }
               }}>套用模板的階段說明</button>
             </div> : null}

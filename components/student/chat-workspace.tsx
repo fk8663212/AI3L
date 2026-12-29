@@ -342,7 +342,7 @@ function VisualizationPanel({
           className="textarea"
           value={labelsText}
           onChange={(event) => setLabelsText(event.target.value)}
-          placeholder="例如：lantern, pineapple cake, visitors"
+          placeholder={view.flow.learnerLevel === "university" ? "例如：system, process, result" : "例如：lantern, pineapple cake, visitors"}
         />
       </div>
       <div className="stage-panel-row">
@@ -594,7 +594,7 @@ function ImageAnalysisPanel({
         <span style={{ width: `${((suggestions.length - undecided) / suggestions.length) * 100}%` }} />
       </div>
       <p className="panel-hint">
-        已決定 {suggestions.length - undecided} / {suggestions.length}。只保留真的出現在你的圖或經驗裡的詞，AI 可能會看錯。
+        已決定 {suggestions.length - undecided} / {suggestions.length}。只保留真的出現在你的圖{view.flow.learnerLevel === "university" ? "" : "或經驗"}裡的詞，AI 可能會看錯。
       </p>
       <div className="review-list">
         {suggestions.map((item) => {
@@ -1324,7 +1324,7 @@ function SentencePanel({
               className="textarea"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={speakingTemplate?.id === "problem_solution" ? "每行寫一句自己的英文，描述你觀察到的情況、知道的原因或自己的處理想法。" : speakingTemplate?.id === "chronological" ? "每行寫一句自己的英文，說明你實際做過或知道的內容。" : "I saw many red lanterns.\nVisitors bought pineapple cakes.\nThe market felt lively."}
+              placeholder={view.flow.learnerLevel === "university" ? "每行寫一句自己的英文，說明你知道的概念、過程或關係。" : speakingTemplate?.id === "problem_solution" ? "每行寫一句自己的英文，描述你觀察到的情況、知道的原因或自己的處理想法。" : speakingTemplate?.id === "chronological" ? "每行寫一句自己的英文，說明你實際做過或知道的內容。" : "I saw many red lanterns.\nVisitors bought pineapple cakes.\nThe market felt lively."}
             />
           </div>
           <div className="stage-panel-row">
@@ -1478,7 +1478,7 @@ function StagePanel({
               view={view}
               onSaved={onSaved}
               prompt={view.posttestReference
-                ? "錄音時可參考概念圖的段落順序與細節。盡量用自己的句子，把這次學到的內容說完整。"
+                ? `錄音時可參考概念圖${view.posttestReference.outline ? "的段落順序與細節" : "上的概念與關係"}。盡量用自己的句子，把這次學到的內容說完整。`
                 : !view.flow.shared.posttestMap
                 ? "這次報告不提供概念圖。請依自己的記憶，把這次學到的內容說完整。"
                 : "目前沒有可參考的已確認概念圖。請依自己的記憶，用這次學到的內容完成最後一次錄音。"}

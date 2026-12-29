@@ -322,6 +322,17 @@ describe("shared settings", () => {
     expect((await view()).stages[0]).toMatchObject({ id: "self_concept_map", order: 1, status: "active" });
   });
 
+  it("words the built-in instructions for the learner level, leaving the published task as it was", async () => {
+    const instruction = async (config: Partial<typeof DEFAULT_TASK_CONFIG>) => {
+      const task = await newTask(experimentFromPreset("A"), config);
+      await signIn(task.id, "G2");
+      expect(task.config.stageConfig).toEqual(DEFAULT_TASK_CONFIG.stageConfig);
+      return (await view()).task.config.stageConfig.ai_concept_map.instruction;
+    };
+    expect(await instruction({ learnerLevel: "university" })).not.toContain("做過");
+    expect(await instruction({ learnerLevel: "junior_high" })).toBe(DEFAULT_TASK_CONFIG.stageConfig.ai_concept_map.instruction);
+  });
+
   it("never tells the student which group they are in", async () => {
     const experiment = experimentFromPreset("A");
     const task = await newTask(experiment);

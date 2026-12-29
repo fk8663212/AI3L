@@ -3,6 +3,7 @@
 import { CheckCircle2 } from "lucide-react";
 import { useState } from "react";
 import type { ConceptMap } from "@/lib/ai/schemas";
+import { bilingual } from "@/lib/domain/bilingual";
 import {
   FEEDBACK_KIND_LABELS,
   type FeedbackDecision,
@@ -77,7 +78,7 @@ export function feedbackChoiceReady(choice: FeedbackChoice | undefined): boolean
 /** What a remark is about, in the student's own words. */
 function targetText(map: ConceptMap, targetId: string): string {
   const node = map.nodes.find((item) => item.id === targetId);
-  if (node) return `${node.labelEn} · ${node.labelZh}`;
+  if (node) return bilingual(node.labelEn, node.labelZh);
   const edge = map.edges.find((item) => item.id === targetId);
   const label = (id: string) => map.nodes.find((item) => item.id === id)?.labelEn ?? id;
   return edge ? `${label(edge.from)} — ${edge.relationEn} → ${label(edge.to)}` : targetId;
